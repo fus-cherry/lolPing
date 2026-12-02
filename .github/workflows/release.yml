@@ -84,7 +84,7 @@ jobs:
 
   mac:
     needs: release
-    runs-on: macos-latest # Apple Silicon
+    runs-on: macos-15 # Apple Silicon
     environment: macos-signing
     permissions:
       contents: write

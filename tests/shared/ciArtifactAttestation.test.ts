@@ -17,7 +17,7 @@ describe('CI package attestation', () => {
     expect(windows).toContain('name: lolPing-windows-x64');
     expect(windows).toContain('release/lolPing-Setup-*.exe');
     expect(windows).toContain('release/lolPing-*-portable.exe');
-    expect(mac).toContain('runs-on: macos-latest');
+    expect(mac).toContain('runs-on: macos-15');
     expect(mac).toContain('run: npm run dist:mac\n');
     expect(mac).toContain('path: release/*.dmg');
     expect(workflow).not.toMatch(/test-linux|dist:linux|build:site/);

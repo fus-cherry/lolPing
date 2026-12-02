@@ -107,7 +107,7 @@ Creating an active tap needs Accessibility. If `CGEventTapCreate` returns `NULL`
 - The app signature covers the PDF character maps and fonts as bundle resources. They do not need separate code signatures or timestamps. Only the parent app requests Apple Events access for opening a session in Terminal.
 - In `fus-cherry/lolPing`, the `macos-signing` GitHub Actions environment supplies `APPLE_CERTIFICATE_P12_BASE64` and `APPLE_CERTIFICATE_PASSWORD` for signing, plus `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_SPECIFIC_PASSWORD` for notarization.
 - `tools/make_icon.py` also writes `build/icon.png` (1024 px) and the tray templates.
-- CI: a `macos-latest` job runs typecheck, helper tests, TypeScript tests and `dist:mac`, then `codesign --verify --deep --strict` on the app.
+- CI: a `macos-15` job runs typecheck, helper tests, TypeScript tests and `dist:mac`, then `codesign --verify --deep --strict` on the app.
 - A matching version tag creates a draft GitHub release. The platform jobs generate GitHub build attestations for each Windows download and the stapled Mac image before uploading them. The workflow publishes the draft after both jobs succeed.
 
 ## 6. Known Mac limitations
