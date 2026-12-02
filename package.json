@@ -6,9 +6,9 @@
   "description": "League of Legends style ping wheel for your Windows, macOS and Linux desktop",
   "author": "Danrui Meng (https://github.com/darrenprx)",
   "license": "MIT",
-  "homepage": "https://github.com/darrenprx/lolPing#readme",
-  "repository": { "type": "git", "url": "https://github.com/darrenprx/lolPing.git" },
-  "bugs": "https://github.com/darrenprx/lolPing/issues",
+  "homepage": "https://github.com/fus-cherry/lolPing#readme",
+  "repository": { "type": "git", "url": "https://github.com/fus-cherry/lolPing.git" },
+  "bugs": "https://github.com/fus-cherry/lolPing",
   "main": "out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
@@ -19,7 +19,9 @@
     "build:helper": "node native/hook-helper/run.mjs build",
     "test:helper": "node native/hook-helper/run.mjs test",
     "dist": "npm run build:helper && electron-vite build && electron-builder --win --publish never",
-    "dist:mac": "npm run build:helper && electron-vite build && electron-builder --mac --arm64 --publish never",
+    "dist:mac": "npm run build:helper && npm run build && electron-builder --mac --arm64 --publish never -c.mac.identity=- -c.mac.hardenedRuntime=false",
+    "dist:mac:release": "npm run build:helper && npm run build && npm run package:mac:release",
+    "package:mac:release": "electron-builder --mac --arm64 --publish never -c.forceCodeSigning=true -c.dmg.sign=true",
     "dev:site": "vite --config site/vite.config.ts",
     "build:site": "vite build --config site/vite.config.ts",
     "media": "npm run build:site && electron tools/capture-media/capture.mjs",
@@ -57,8 +59,10 @@
   "build": {
     "appId": "com.lolping.app",
     "productName": "lolPing",
+    "extraMetadata": { "author": { "name": "fus-cherry", "url": "https://github.com/fus-cherry" } },
+    "copyright": "Copyright © 2026 Danrui Meng and lolPing contributors",
     "directories": { "output": "release", "buildResources": "build" },
-    "files": ["out/**/*", "package.json"],
+    "files": ["out/**/*", "package.json", "LICENSE"],
     "extraResources": [
       { "from": "node_modules/pdfjs-dist/cmaps", "to": "pdfjs/cmaps" },
       { "from": "node_modules/pdfjs-dist/standard_fonts", "to": "pdfjs/standard_fonts" }
@@ -87,8 +91,10 @@
       "target": [{ "target": "dmg", "arch": ["arm64"] }],
       "icon": "build/icon.png",
       "category": "public.app-category.utilities",
-      "identity": "-",
-      "hardenedRuntime": false,
+      "type": "distribution",
+      "hardenedRuntime": true,
+      "notarize": false,
+      "signIgnore": ["/Contents/Resources/pdfjs/(cmaps/[^/]+\\.bcmap|standard_fonts/[^/]+\\.(pfb|ttf))$"],
       "extraResources": [
         { "from": "native/hook-helper/build/hook-helper", "to": "hook-helper" },
         { "from": "native/hook-helper/build/context-helper", "to": "context-helper" },
@@ -103,7 +109,7 @@
       }
     },
     "dmg": { "artifactName": "lolPing-${version}-arm64.dmg" },
-    "publish": [{ "provider": "github", "owner": "darrenprx", "repo": "lolPing" }],
+    "publish": [{ "provider": "github", "owner": "fus-cherry", "repo": "lolPing" }],
     "linux": {
       "target": [{ "target": "AppImage", "arch": ["x64"] }, { "target": "deb", "arch": ["x64"] }],
       "icon": "build/icon.png",

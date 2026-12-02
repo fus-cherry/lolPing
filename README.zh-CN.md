@@ -12,14 +12,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/darrenprx/lolPing/releases/latest"><b>下载 Windows 版</b></a> ·
-  <a href="https://github.com/darrenprx/lolPing/releases/latest"><b>下载 Mac 版</b></a>（Apple 芯片，实验性）
+  <a href="https://github.com/fus-cherry/lolPing/releases/latest"><b>下载 Windows 版</b></a> ·
+  <a href="https://github.com/fus-cherry/lolPing/releases/latest"><b>下载 Mac 版</b></a>（Apple 芯片，实验性）
 </p>
 
 <p align="center">
-  <a href="https://github.com/darrenprx/lolPing/actions/workflows/ci.yml"><img src="https://github.com/darrenprx/lolPing/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/darrenprx/lolPing/releases/latest"><img src="https://img.shields.io/github/v/release/darrenprx/lolPing" alt="最新版本"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/darrenprx/lolPing" alt="MIT 许可证"></a>
+  <a href="https://github.com/fus-cherry/lolPing/actions/workflows/ci.yml"><img src="https://github.com/fus-cherry/lolPing/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/fus-cherry/lolPing/releases/latest"><img src="https://img.shields.io/github/v/release/fus-cherry/lolPing" alt="最新版本"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/fus-cherry/lolPing" alt="MIT 许可证"></a>
 </p>
 
 <p align="center"><img src="docs/media/demo.zh-CN.gif" width="880" alt="一个程序卡死弹出“未响应”对话框，信号轮盘在上面连发三个“敌人消失”信号"></p>
@@ -28,10 +28,16 @@
 
 ## 安装
 
+本仓库为每个正式发布的 Windows 和 Mac 文件提供 GitHub 构建证明。`main` 分支的构建也会为 macOS 预览版、Linux AppImage 和 Debian 软件包生成证明。用 GitHub CLI 验证下载文件时，将 `<downloaded-file>` 换成文件路径。
+
+```sh
+gh attestation verify <downloaded-file> --repo fus-cherry/lolPing
+```
+
 ### Windows
 
-1. 从[最新版本](https://github.com/darrenprx/lolPing/releases/latest)下载 `lolPing-Setup-<版本号>.exe`。
-2. 运行安装程序。安装程序没有代码签名，Windows SmartScreen 可能会提示“Windows 已保护你的电脑”：点击**更多信息**，再点**仍要运行**。
+1. 从[最新版本](https://github.com/fus-cherry/lolPing/releases/latest)下载 `lolPing-Setup-<版本号>.exe`。
+2. 按上方说明验证文件，再打开安装程序。Windows 可执行文件没有发布者签名，系统可能会显示“未知发布者”。
 3. lolPing 会打开设置窗口并常驻系统托盘。按住 Alt 在任意位置拖动即可发信号。
 
 lolPing 面向 64 位 Windows 11。Windows 10 也许可以用，但没有测试过。
@@ -44,19 +50,17 @@ lolPing 面向 64 位 Windows 11。Windows 10 也许可以用，但没有测试�
 
 ### macOS（实验性）
 
-Mac 版需要 Apple 芯片（M1 或更新）的 Mac 和 macOS 13 或更新版本。它会自动构建和测试，但还没在真实的 Mac 上用过多少。遇到问题请[反馈](https://github.com/darrenprx/lolPing/issues)。
+Mac 版需要 Apple 芯片（M1 或更新）的 Mac 和 macOS 13 或更新版本。它会自动构建和测试，但还没在真实的 Mac 上用过多少。有关 Mac 移植版的问题记录，见[上游项目的议题](https://github.com/darrenprx/lolPing/issues)。
 
-1. 从[最新版本](https://github.com/darrenprx/lolPing/releases/latest)下载 `lolPing-<版本号>-arm64.dmg`，打开后把 lolPing 拖进“应用程序”。
-2. 打开 lolPing。它没有经过注册 Apple 开发者的签名，macOS 会提示无法检查其是否包含恶意软件：点“完成”，打开**系统设置 → 隐私与安全性**，向下滚动，在 lolPing 的提示旁点**仍要打开**并确认。
-   如果 macOS 提示 lolPing“已损坏”，请在“终端”中运行 `xattr -dr com.apple.quarantine /Applications/lolPing.app`，然后再次打开。
-3. lolPing 会请求**辅助功能**权限，用来读取鼠标和键盘。点“打开系统设置”并打开 lolPing。授权后立即可以发信号。
-4. lolPing 常驻菜单栏。按住 ⌥ Option 在任意位置拖动即可发信号。
+1. 从[最新版本](https://github.com/fus-cherry/lolPing/releases/latest)下载 `lolPing-<版本号>-arm64.dmg`。发布流程使用 Developer ID 为应用和磁盘映像签名，并将 Apple 的公证票据附到映像上。
+2. 打开磁盘映像，把 lolPing 拖进“应用程序”，再从那里打开它。
+3. lolPing 会请求**辅助功能**权限，用来读取鼠标和键盘。点“打开系统设置”，为 lolPing 开启权限。按住 ⌥ Option 在任意位置拖动即可发信号。
 
-**每次更新后**，macOS 都会忘记辅助功能权限，因为应用没有固定的开发者签名。在**隐私与安全性 → 辅助功能**中选中 lolPing，点 **–** 移除，再重新打开。设置窗口会一步步提示你。
+如果之前装的是使用临时签名的版本，macOS 可能会再次请求辅助功能权限。打开**系统设置 → 隐私与安全性 → 辅助功能**，按 lolPing 中的提示操作。
 
 ### Linux（实验性，X11 和 Wayland）
 
-支持 x64 的 Linux，X11 和 Wayland 会话都可以，提供 AppImage 和 `.deb`。Alt + 拖动、Ctrl + 拖动的用法与 Windows 相同。Linux 不提供 Caps Lock 触发键或全屏游戏自动检测，AI 队友也不可用。
+CI 工作流会为 Linux x64 构建实验性的 AppImage 和 `.deb`，支持 X11 和 Wayland。Alt + 拖动、Ctrl + 拖动的用法与 Windows 相同。Linux 不提供 Caps Lock 触发键或全屏游戏自动检测，AI 队友也不可用。
 
 - X11：无需设置。
 - Wayland：输入助手读取 `/dev/input`，并通过 `/dev/uinput` 把你的输入转发出去。`.deb` 会在安装时设置好这项访问权限。使用 AppImage 时，lolPing 第一次会显示“设置”按钮（只需输入一次密码），也可以自己运行它给出的命令。
@@ -70,7 +74,7 @@ Mac 版需要 Apple 芯片（M1 或更新）的 Mac 和 macOS 13 或更新版本
 
 ### 升级旧版本
 
-从 v0.4 或更早的版本更新：请手动下载一次新版本。从 v0.5 起，lolPing 会自己更新（见[更新](#更新)）。
+如果使用上游项目的版本，或 v0.4 及更早版本，请先手动安装本仓库的发行版。之后，Windows 安装版和 Mac 版会从 `fus-cherry/lolPing` 检查[更新](#更新)。
 
 ## 使用
 
@@ -115,7 +119,7 @@ Mac 版需要 Apple 芯片（M1 或更新）的 Mac 和 macOS 13 或更新版本
 Windows 和 macOS 版本在启动 10 秒后向 GitHub 检查一次新版本，之后每 6 小时检查一次。有新版本时，屏幕上会出现提示，托盘菜单和**设置 → 应用 → 关于**里也会出现**更新**。更新前会先询问：在你点击之前不会下载任何内容。
 
 - **Windows：** 点一下即可下载安装程序、校验、静默安装到原来的文件夹，并重启 lolPing。重启后会打开设置窗口。
-- **Mac：** lolPing 把磁盘映像下载到“下载”文件夹，校验后先说明接下来的步骤，再打开它，然后退出。请把 lolPing 拖进“应用程序”，选择**替换**，打开它，并再次允许辅助功能。
+- **Mac：** lolPing 把磁盘映像下载到“下载”文件夹，校验后先说明接下来的步骤，再打开它，然后退出。请把 lolPing 拖进“应用程序”，选择**替换**，再打开它。
 - 托盘菜单或**设置 → 应用 → 关于**中的**检查更新**会立即检查。从托盘菜单检查时，结果（已是最新版本，或出错的原因）会以屏幕通知的形式显示。
 - **自动检查更新**（设置 → 应用，默认开启）控制定时检查。关闭后，只有在你点击**检查更新**或**更新**时，lolPing 才会联系 GitHub。
 - **隐私：** 每次检查都会让 GitHub 知道你的 IP 地址和 lolPing 的版本号，别的都不会发送。
@@ -186,7 +190,7 @@ Windows 和 macOS 版本在启动 10 秒后向 GitHub 检查一次新版本，�
 - 在房间里时，按住的 Tab 会显示房间面板而不会传给其他应用，Alt + T 会打开输入框而不是交给下面的程序。可以在设置 → 房间和设置 → 功能里换键或关掉这些功能。
 - 开启 lolPing 后，Ctrl + 拖动会打开表情轮盘，而不是复制文件或文字。可以在**设置 → 表情**中换一个表情键，或者把它关掉。
 - AI 队友暂不支持 Linux。它不能粘贴到以管理员身份运行的窗口，也不能填写应用对辅助功能隐藏的表单字段。
-- 在 Mac 上，登录窗口或密码提示等安全界面出现时无法打开轮盘；每次更新后需要重新允许辅助功能权限。
+- 在 Mac 上，登录窗口或密码提示等安全界面出现时无法打开轮盘。
 
 ## 从源码构建
 
@@ -210,7 +214,8 @@ npm run dev
 | `npm run test:helper` | 构建输入助手并运行 C++ 测试 |
 | `npm run typecheck` | 全量类型检查 |
 | `npm run dist` | 在 `release/` 中生成 Windows 安装程序 |
-| `npm run dist:mac` | 在 `release/` 中生成 Mac 磁盘映像（需在 Mac 上运行） |
+| `npm run dist:mac` | 在 `release/` 中生成使用临时签名的 Mac 预览版 |
+| `npm run dist:mac:release` | 用 Developer ID 为启用强化运行时的 Mac 应用和磁盘映像签名。发布流程随后提交 Apple 公证，并将公证票据附到映像上。 |
 | `npm run dev:site` | 启动轮盘的浏览器演示页（`site/`） |
 | `npm run media` | 用演示页重新录制 `docs/media/demo.gif` 和 `docs/media/og.png`（需要 ffmpeg） |
 | `node tools/room-peer/run.mjs <房间码>` | 以假成员身份加入房间并随机发信号，一台电脑也能试用房间功能；加 `--relay` 则通过中继加入，加 `--emotes` 则同时发表情（见 [`tools/room-peer`](tools/room-peer)） |
@@ -218,7 +223,7 @@ npm run dev
 
 ### 发布新版本
 
-修改 `package.json` 中的 `version` 并提交，然后推送对应的标签，例如 `v0.2.0`。Release 工作流会先把 GitHub Release 创建为草稿。Windows 任务附加安装程序、`latest.yml` 和安装程序的 `.blockmap`，Mac 任务附加磁盘映像。electron-updater 需要 `latest.yml` 和 `.blockmap` 两者才能更新已安装的程序。全部附加完成后，最后一个任务会发布这个 Release。
+修改 `package.json` 中的 `version` 并提交，然后推送对应的标签，例如 `v0.2.0`。Release 工作流先创建发布草稿。Windows 任务上传安装程序、便携版、`latest.yml` 和安装程序的 `.blockmap`。后两个文件用于更新已安装的程序。Mac 任务上传经过签名和公证的磁盘映像。两个任务都会在上传前为各个文件生成构建证明，全部成功后再发布草稿。签名配置见 [Mac 打包说明](docs/design-macos.md#5-packaging-ci-release)。
 
 ## 工作原理
 

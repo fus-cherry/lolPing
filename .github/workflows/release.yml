@@ -5,29 +5,45 @@ on:
   push:
     tags: ['v*']
 
-permissions:
-  contents: write
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Check the tag matches package.json
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
-      # A draft: installed apps look for latest.yml in the newest published release, so it must not show up before the Windows job has
-      # uploaded it (every check would fail with "Cannot find latest.yml" meanwhile). The publish job at the end makes it public.
-      # A draft is not found by `gh release view`, so look for the tag in the list. A re-run keeps the release it already has.
-      - name: Create the release
+      # Installed apps read latest.yml from the newest public release. A retry may replace assets only in a draft.
+      - name: Prepare the draft release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release list --limit 200 --json tagName --jq '.[].tagName' | grep -Fx "$GITHUB_REF_NAME" > /dev/null \
-            || gh release create "$GITHUB_REF_NAME" --title "lolPing $GITHUB_REF_NAME" --generate-notes --draft
+          draft=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.GITHUB_REF_NAME) | .draft')
+          case "$draft" in
+            '') gh release create "$GITHUB_REF_NAME" --title "lolPing $GITHUB_REF_NAME" --generate-notes --draft ;;
+            true) echo "Resuming draft $GITHUB_REF_NAME" ;;
+            false) echo "::error::Release $GITHUB_REF_NAME is already published"; exit 1 ;;
+            *) echo "::error::Unexpected release state for $GITHUB_REF_NAME"; exit 1 ;;
+          esac
 
   windows:
     needs: release
     runs-on: windows-latest
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -40,23 +56,39 @@ jobs:
       - run: npm run test:helper
       - run: npm test
       - run: npm run dist
-      - name: Upload the installer, the portable build and the update files
+      - name: Collect the installer, the portable build and the update files
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        # latest.yml and the blockmap are what electron-updater in an installed lolPing reads to find and fetch this version.
-        # The portable .exe is not in latest.yml: a portable copy never updates itself.
+        # Both steps below use this fresh directory. A missing file makes cp fail before anything can be attested.
         run: |
-          gh release upload "$GITHUB_REF_NAME" \
+          mkdir release/downloads
+          cp \
             "release/lolPing-Setup-${GITHUB_REF_NAME#v}.exe" \
             "release/lolPing-${GITHUB_REF_NAME#v}-portable.exe" \
             "release/latest.yml" \
             "release/lolPing-Setup-${GITHUB_REF_NAME#v}.exe.blockmap" \
-            --clobber
+            release/downloads/
+      - name: Attest the Windows downloads
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/downloads/*
+      - name: Upload the Windows downloads
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Re-running just a platform job skips the check that prepared the draft.
+        run: |
+          draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)
+          [[ "$draft" = true ]] || { echo "::error::Upload requires a draft release for $GITHUB_REF_NAME"; exit 1; }
+          gh release upload "$GITHUB_REF_NAME" release/downloads/* --clobber
 
   mac:
     needs: release
     runs-on: macos-latest # Apple Silicon
+    environment: macos-signing
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -68,17 +100,78 @@ jobs:
       - run: npm ci
       - run: npm run test:helper
       - run: npm test
-      - run: npm run dist:mac
-      - run: codesign --verify --deep --strict "release/mac-arm64/lolPing.app"
+      - run: npm run build
+      - name: Build the Developer ID disk image
+        env:
+          CSC_LINK: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          : "${CSC_LINK:?Set APPLE_CERTIFICATE_P12_BASE64 for the Mac release}"
+          : "${CSC_KEY_PASSWORD:?Set APPLE_CERTIFICATE_PASSWORD for the Mac release}"
+          npm run package:mac:release
+      - name: Verify the disk image and the code it contains
+        shell: bash
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          : "${APPLE_TEAM_ID:?Set APPLE_TEAM_ID for the Mac release}"
+          dmg="release/lolPing-${GITHUB_REF_NAME#v}-arm64.dmg"
+          # Apple's Developer ID Application certificate requirement (TN3127), restricted to our team.
+          signer='anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists'
+          signer+=' and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+          signer+=" and certificate leaf[subject.OU] = \"$APPLE_TEAM_ID\""
+          codesign --verify --strict -R="$signer" "$dmg"
+          mount="$RUNNER_TEMP/lolPing-dmg"
+          mkdir "$mount"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$mount/lolPing.app"
+          codesign --verify --deep --strict -R="$signer" "$app"
+          codesign -d --entitlements - --xml "$app" | python3 -c '
+          import plistlib, sys
+          entitlements = plistlib.loads(sys.stdin.buffer.read())
+          if entitlements.get("com.apple.security.automation.apple-events") is not True:
+              sys.exit("The signed app needs its Apple Events entitlement to control Terminal")
+          '
+          for helper in hook-helper context-helper; do
+            codesign --verify --strict -R="$signer" "$app/Contents/Resources/$helper"
+          done
+          echo "DMG=$dmg" >> "$GITHUB_ENV"
+      - name: Notarize the disk image
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          : "${APPLE_ID:?Set APPLE_ID for notarization}"
+          : "${APPLE_APP_SPECIFIC_PASSWORD:?Set APPLE_APP_SPECIFIC_PASSWORD for notarization}"
+          result=$(xcrun notarytool submit "$DMG" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_SPECIFIC_PASSWORD" --wait --output-format json)
+          jq -r '"Notarization \(.id): \(.status)"' <<< "$result"
+          test "$(jq -r '.status' <<< "$result")" = Accepted
+      - name: Staple and validate the notarization ticket
+        run: |
+          xcrun stapler staple "$DMG"
+          xcrun stapler validate "$DMG"
+      - name: Attest the notarized disk image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ env.DMG }}
       - name: Upload the disk image
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" "release/lolPing-${GITHUB_REF_NAME#v}-arm64.dmg" --clobber
+        run: |
+          draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)
+          [[ "$draft" = true ]] || { echo "::error::Upload requires a draft release for $GITHUB_REF_NAME"; exit 1; }
+          gh release upload "$GITHUB_REF_NAME" "$DMG" --clobber
 
   # Both installers and the update files are uploaded: only now does the draft become the latest release.
   publish:
     needs: [windows, mac]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Publish the release
         env:

@@ -12,14 +12,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/darrenprx/lolPing/releases/latest"><b>Download for Windows</b></a> ·
-  <a href="https://github.com/darrenprx/lolPing/releases/latest"><b>Download for Mac</b></a> (Apple Silicon, experimental)
+  <a href="https://github.com/fus-cherry/lolPing/releases/latest"><b>Download for Windows</b></a> ·
+  <a href="https://github.com/fus-cherry/lolPing/releases/latest"><b>Download for Mac</b></a> (Apple Silicon, experimental)
 </p>
 
 <p align="center">
-  <a href="https://github.com/darrenprx/lolPing/actions/workflows/ci.yml"><img src="https://github.com/darrenprx/lolPing/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/darrenprx/lolPing/releases/latest"><img src="https://img.shields.io/github/v/release/darrenprx/lolPing" alt="Latest release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/darrenprx/lolPing" alt="MIT license"></a>
+  <a href="https://github.com/fus-cherry/lolPing/actions/workflows/ci.yml"><img src="https://github.com/fus-cherry/lolPing/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/fus-cherry/lolPing/releases/latest"><img src="https://img.shields.io/github/v/release/fus-cherry/lolPing" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/fus-cherry/lolPing" alt="MIT license"></a>
 </p>
 
 <p align="center"><img src="docs/media/demo.gif" width="880" alt="An app freezes with a not-responding dialog, and the ping wheel drops three Enemy Missing pings on it"></p>
@@ -28,7 +28,7 @@ Pings and emotes show up in whole-screen capture, so friends watching your Disco
 
 ## Linux (experimental)
 
-lolPing runs on Linux x64 in X11 and Wayland sessions, as an AppImage or a `.deb`. Alt + drag and Ctrl + drag work as on Windows. Caps Lock triggers and automatic fullscreen-game detection are not available, and the AI teammate is off.
+The CI workflow builds an experimental AppImage and `.deb` for Linux x64 on X11 and Wayland. Alt + drag and Ctrl + drag work as on Windows. Caps Lock triggers and automatic fullscreen-game detection are not available, and the AI teammate is off.
 
 - **X11:** nothing to set up.
 - **Wayland:** the input helper reads `/dev/input` and passes your input on through `/dev/uinput`. The `.deb` sets up that access when it installs. For the AppImage, lolPing shows a **Set up** button the first time (it asks for your password once), or you can run the command it shows.
@@ -39,10 +39,16 @@ See [Linux build, installation and testing instructions](docs/linux.md) for the 
 
 ## Install
 
+Each Windows and Mac release file has a GitHub build attestation. CI builds on `main` also attest the macOS preview, Linux AppImage and Debian package. To verify a download, replace `<downloaded-file>` with its path and run the following with the GitHub CLI.
+
+```sh
+gh attestation verify <downloaded-file> --repo fus-cherry/lolPing
+```
+
 ### Windows
 
-1. Download `lolPing-Setup-<version>.exe` from the [latest release](https://github.com/darrenprx/lolPing/releases/latest).
-2. Run it. The installer isn't code-signed, so Windows SmartScreen may say "Windows protected your PC". Select **More info**, then **Run anyway**.
+1. Download `lolPing-Setup-<version>.exe` from the [latest release](https://github.com/fus-cherry/lolPing/releases/latest).
+2. Verify the file as shown above, then open the installer. The Windows executables have no publisher signature, so Windows may show an unknown publisher.
 3. lolPing opens its settings and moves to the tray. Hold Alt and drag anywhere to ping.
 
 lolPing is built for Windows 11, 64-bit. Windows 10 may work, but it isn't tested.
@@ -55,19 +61,17 @@ A portable and an installed lolPing can run at the same time, each with its own 
 
 ### macOS (experimental)
 
-The Mac version needs an Apple Silicon Mac (M1 or later) and macOS 13 or later. It is built and tested automatically, but hasn't had much use on real Macs yet. Please [report](https://github.com/darrenprx/lolPing/issues) anything that doesn't work.
+The Mac version needs an Apple Silicon Mac (M1 or later) and macOS 13 or later. It is built and tested automatically, but hasn't had much use on real Macs yet. See the [upstream issue tracker](https://github.com/darrenprx/lolPing/issues) for reports about the Mac port.
 
-1. Download `lolPing-<version>-arm64.dmg` from the [latest release](https://github.com/darrenprx/lolPing/releases/latest), open it, and drag lolPing into Applications.
-2. Open lolPing. It isn't signed by a registered Apple developer, so macOS says it can't check it for malware. Select **Done**, open **System Settings → Privacy & Security**, scroll down, select **Open Anyway** next to the lolPing message, and confirm.
-   If macOS instead says lolPing "is damaged", run `xattr -dr com.apple.quarantine /Applications/lolPing.app` in Terminal and open it again.
-3. lolPing asks for **Accessibility** access, which it needs to read the mouse and keyboard. Select **Open System Settings** and turn lolPing on. Pinging starts as soon as it's allowed.
-4. lolPing lives in the menu bar. Hold ⌥ Option and drag anywhere to ping.
+1. Download `lolPing-<version>-arm64.dmg` from the [latest release](https://github.com/fus-cherry/lolPing/releases/latest). The release workflow signs the app and disk image with Developer ID and attaches Apple's notarization ticket to the image.
+2. Open the disk image, drag lolPing into Applications, and open it there.
+3. lolPing asks for **Accessibility** access so it can read the mouse and keyboard. Select **Open System Settings** and turn lolPing on. Hold ⌥ Option and drag anywhere to ping.
 
-**After every update**, macOS forgets the Accessibility permission, because the app isn't signed with a fixed developer identity. In **Privacy & Security → Accessibility**, select lolPing, remove it with **–**, then turn it on again. The settings window walks you through it.
+If you switch from an older ad-hoc build, macOS may ask for Accessibility access again. Open **System Settings → Privacy & Security → Accessibility** and follow the instructions in lolPing.
 
 ### Updating an older version
 
-Updating from v0.4 or earlier: download the new version by hand once. From v0.5 on, lolPing updates itself (see [Updates](#updates)).
+If you use an upstream build or v0.4 or earlier, install a release from this fork manually once. Installed Windows and Mac copies then check `fus-cherry/lolPing` for [updates](#updates).
 
 ## Use
 
@@ -112,7 +116,7 @@ Settings are saved in `%APPDATA%\lolPing\settings.json` on Windows and `~/Librar
 lolPing checks GitHub for a new version 10 seconds after it starts, then every 6 hours. When there is one, you get a notice on screen, and the tray menu and **Settings → App → About** offer **Update**. It asks first: nothing downloads until you click.
 
 - **Windows:** one click downloads the installer, verifies it, installs it silently into the same folder and restarts lolPing. The settings window opens after the restart.
-- **Mac:** lolPing downloads the disk image to your Downloads folder, verifies it, explains what to do, opens it, and quits. Drag lolPing into Applications, choose **Replace**, open it, and allow Accessibility again.
+- **Mac:** lolPing downloads the disk image to your Downloads folder, verifies it, explains what to do, opens it, and quits. Drag lolPing into Applications, choose **Replace**, and open it.
 - **Check for updates** in the tray menu, or in **Settings → App → About**, checks right away. From the tray, the result (up to date, or what went wrong) appears as a notice on screen.
 - **Check for updates automatically** (Settings → App, on by default) controls the scheduled checks. With it off, lolPing contacts GitHub only when you click **Check for updates** or **Update**.
 - **Privacy:** a check tells GitHub your IP address and lolPing's version, nothing else.
@@ -183,7 +187,7 @@ Each ping asks for something. You can rename each one, change what it asks for, 
 - While you are in a room, a held Tab shows the room panel and doesn't reach other apps, and Alt + T opens the text box instead of reaching the app underneath. Change these keys, or turn the features off, in Settings → Room and Settings → Features.
 - While lolPing is on, Ctrl + drag opens the emote wheel instead of copying files or text. Pick another emote key, or turn it off, in Settings → Emotes.
 - The AI teammate isn't available on Linux yet. It can't paste into windows running as administrator, and it can't fill form fields that an app hides from accessibility tools.
-- On a Mac, the wheel can't open while a secure screen is showing, such as the login window or a password prompt, and Accessibility has to be allowed again after each update.
+- On a Mac, the wheel can't open while a secure screen is showing, such as the login window or a password prompt.
 
 ## Build from source
 
@@ -207,7 +211,8 @@ npm run dev
 | `npm run test:helper` | Builds the helper and runs its C++ tests |
 | `npm run typecheck` | Type-checks everything |
 | `npm run dist` | Builds the Windows installer into `release/` |
-| `npm run dist:mac` | Builds the Mac disk image into `release/` (on a Mac) |
+| `npm run dist:mac` | Builds an ad-hoc Mac preview into `release/` |
+| `npm run dist:mac:release` | Signs the hardened Mac app and disk image with Developer ID. The release workflow handles notarization and stapling separately. |
 | `npm run dev:site` | Serves a browser demo of the wheel (`site/`) |
 | `npm run media` | Re-records `docs/media/demo.gif` and `docs/media/og.png` from that demo (needs ffmpeg) |
 | `node tools/room-peer/run.mjs <code>` | Joins a room as a fake member that pings at random, to try rooms with one computer; `--relay` joins through the relays and `--emotes` also sends emotes (see [`tools/room-peer`](tools/room-peer)) |
@@ -215,7 +220,7 @@ npm run dev
 
 ### Releasing
 
-Bump `version` in `package.json`, commit, then push a matching tag such as `v0.2.0`. The Release workflow creates the GitHub release as a draft. The Windows job attaches the installer, `latest.yml` and the installer's `.blockmap`, and the Mac job attaches the disk image. electron-updater needs both `latest.yml` and the `.blockmap` to update installed copies. A last job publishes the release once everything is attached.
+Bump `version` in `package.json`, commit, then push a matching tag such as `v0.2.0`. The Release workflow creates a draft. The Windows job attaches the installer, portable executable, `latest.yml` and the installer's `.blockmap`. The last two files support updates to installed copies. The Mac job attaches the signed, notarized disk image. Both jobs attest their files before upload, and the draft is published when both finish. See the [Mac packaging notes](docs/design-macos.md#5-packaging-ci-release) for the signing setup.
 
 ## How it works
 

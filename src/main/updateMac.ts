@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto';
 import { mkdir, open, rename, rm, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isNewer, isVersion } from '../shared/update';
+import { GITHUB_REPOSITORY } from './releaseRepository';
 import { DamagedDownloadError, type UpdateBackend, type UpdateInfo } from './updater';
 
-export const RELEASES_API = 'https://api.github.com/repos/darrenprx/lolPing';
+export const RELEASES_API = `https://api.github.com/repos/${GITHUB_REPOSITORY}`;
 const API_TIMEOUT_MS = 15_000;
 
 export interface MacBackendDeps {
