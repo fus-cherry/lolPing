@@ -12,7 +12,7 @@ Bring lolPing to macOS with the same behaviour as on Windows: hold a key, drag, 
 | Hardware | Apple Silicon (arm64) only |
 | Minimum OS | macOS 13 (Ventura), required by Electron 44 |
 | Testing | No Mac available to the developer. CI on an Apple Silicon runner builds, unit-tests and packages it. A friend tries the published release. |
-| Signing | Ad-hoc (`codesign -s -`), no Apple Developer account, no notarization |
+| Signing | Developer ID for releases, with Apple notarization. Ad-hoc for local previews and CI. |
 | Codebase | One codebase. Developed on the `mac` branch, merged into `main`, released together with Windows as v0.2.0 |
 | Default trigger | ⌥ Option + drag. Toggle ⌃⌥P. |
 | Trigger choices | Option, Control, Shift, Command, Mouse 4, Mouse 5, custom key. Caps Lock is not offered (macOS can't reliably suppress its toggle). |
@@ -102,14 +102,16 @@ Creating an active tap needs Accessibility. If `CGEventTapCreate` returns `NULL`
 ## 5. Packaging, CI, release
 
 - `npm run build:helper` / `test:helper` call `native/hook-helper/run.mjs`, which runs `build.cmd` or `build.sh`.
-- `npm run dist` builds the Windows installer, `npm run dist:mac` the Mac `.dmg` (`lolPing-<version>-arm64.dmg`), ad-hoc signed with `identity: "-"` and `hardenedRuntime: false`, `LSUIElement` not set (the Dock is managed at runtime).
+- `npm run dist:mac` builds `lolPing-<version>-arm64.dmg` for local testing with an ad-hoc app signature and hardened runtime off. Both Mac builds manage the Dock at runtime and leave `LSUIElement` unset.
+- `npm run dist:mac:release` uses a Developer ID Application certificate to sign the hardened app and its disk image. For releases, the workflow submits the image to Apple, waits for acceptance, then staples and validates the notarization ticket.
+- The app signature covers the PDF character maps and fonts as bundle resources. They do not need separate code signatures or timestamps. Only the parent app requests Apple Events access for opening a session in Terminal.
+- In `fus-cherry/lolPing`, the `macos-signing` GitHub Actions environment supplies `APPLE_CERTIFICATE_P12_BASE64` and `APPLE_CERTIFICATE_PASSWORD` for signing, plus `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_SPECIFIC_PASSWORD` for notarization.
 - `tools/make_icon.py` also writes `build/icon.png` (1024 px) and the tray templates.
 - CI: a `macos-latest` job runs typecheck, helper tests, TypeScript tests and `dist:mac`, then `codesign --verify --deep --strict` on the app.
-- Release: one job creates the GitHub release, then the Windows and Mac jobs upload their installers.
+- A matching version tag creates a draft GitHub release. The platform jobs generate GitHub build attestations for each Windows download and the stapled Mac image before uploading them. The workflow publishes the draft after both jobs succeed.
 
 ## 6. Known Mac limitations
 
-- Unsigned: first launch needs System Settings → Privacy & Security → Open Anyway.
-- Accessibility must be granted again after every update (ad-hoc signatures change with each build).
+- Switching from an ad-hoc build or changing the signing identity can make macOS request Accessibility permission again.
 - Windows of apps running with elevated privileges and the login window can't be pinged over; some full-screen games draw above the overlay.
 - Single-window screen sharing doesn't include the pings.

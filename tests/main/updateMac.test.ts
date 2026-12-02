@@ -11,8 +11,8 @@ const PAYLOAD = Buffer.alloc(65536, 7);
 const PAYLOAD_SHA = createHash('sha256').update(PAYLOAD).digest('hex');
 const LATEST_URL = `${RELEASES_API}/releases/latest`;
 const DMG_NAME = 'lolPing-0.5.1-arm64.dmg';
-const DMG_URL = `https://github.com/darrenprx/lolPing/releases/download/v0.5.1/${DMG_NAME}`;
-const NOTES_URL = 'https://github.com/darrenprx/lolPing/releases/tag/v0.5.1';
+const DMG_URL = `https://github.com/fus-cherry/lolPing/releases/download/v0.5.1/${DMG_NAME}`;
+const NOTES_URL = 'https://github.com/fus-cherry/lolPing/releases/tag/v0.5.1';
 
 type Release = typeof fixture;
 const release = (edit: (r: Release) => void = () => undefined): Release => {
@@ -103,7 +103,7 @@ describe('MacBackend.check', () => {
     const { backend } = make();
     await backend.check();
     expect(calls).toHaveLength(1);
-    expect(calls[0].url).toBe(LATEST_URL);
+    expect(calls[0].url).toBe('https://api.github.com/repos/fus-cherry/lolPing/releases/latest');
     const headers = new Headers(calls[0].init?.headers);
     expect(headers.get('user-agent')).toBe('lolPing/0.5.0');
     expect(headers.get('accept')).toBe('application/vnd.github+json');

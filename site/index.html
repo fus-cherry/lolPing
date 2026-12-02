@@ -48,7 +48,7 @@
               top of any app, on any monitor. Friends watching your screen share see it too.
             </p>
             <div class="cta">
-              <a class="btn primary" href="https://github.com/darrenprx/lolPing/releases/latest">Download for Windows</a>
+              <a class="btn primary" href="https://github.com/fus-cherry/lolPing/releases/latest">Download for Windows</a>
               <a class="btn quiet" href="https://github.com/darrenprx/lolPing">Source on GitHub</a>
             </div>
             <p class="fine">Version <span data-version>0.1.0</span> for Windows 11, 64-bit. Free and open source.</p>
@@ -170,15 +170,19 @@
         <h2 id="install-h">Install</h2>
         <ol>
           <li>
-            Download <b>lolPing-Setup-<span data-version>0.1.0</span>.exe</b> from the
-            <a href="https://github.com/darrenprx/lolPing/releases/latest">latest release</a>.
+            Download <b>lolPing-Setup-&lt;version&gt;.exe</b> from the
+            <a href="https://github.com/fus-cherry/lolPing/releases/latest">latest release of fus-cherry/lolPing</a>.
           </li>
           <li>
-            Run it. The installer isn’t code-signed, so Windows SmartScreen may stop it: select <b>More info</b>,
-            then <b>Run anyway</b>.
+            To verify where it was built, run <code>gh attestation verify &lt;downloaded-file&gt; --repo fus-cherry/lolPing</code>
+            with the GitHub CLI. Replace <code>&lt;downloaded-file&gt;</code> with the path to the installer.
           </li>
-          <li>lolPing opens its settings and moves to the tray. Hold Alt and drag anywhere to ping.</li>
+          <li>Open the installer. lolPing opens its settings and moves to the tray. Hold Alt and drag anywhere to ping.</li>
         </ol>
+        <p>
+          On an Apple Silicon Mac with macOS 13 or later, choose <b>lolPing-&lt;version&gt;-arm64.dmg</b> from the same release.
+          The release disk image is signed with Developer ID and notarized by Apple. Open it and drag lolPing into Applications.
+        </p>
       </section>
 
       <section class="faq" aria-labelledby="faq-h">
@@ -193,9 +197,8 @@
         <details>
           <summary>Why does Windows or my antivirus warn about it?</summary>
           <p>
-            The installer isn’t signed with a paid certificate, and lolPing watches the mouse and keyboard to catch
-            Alt + drag, using the same low-level hook that hotkey tools use. All of the source is on GitHub if you’d
-            rather build it yourself.
+            The Windows installer has no publisher signature, so SmartScreen may show an unknown publisher.
+            Antivirus tools may also flag the mouse and keyboard hooks that lolPing uses to detect Alt + drag.
           </p>
         </details>
         <details>
