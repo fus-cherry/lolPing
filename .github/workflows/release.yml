@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     permissions:
       contents: write
     steps:
@@ -21,6 +21,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Check the tag matches package.json
+        shell: bash
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
       # Installed apps read latest.yml from the newest public release. A retry may replace assets only in a draft.
       - name: Prepare the draft release
@@ -169,11 +170,12 @@ jobs:
   # Both installers and the update files are uploaded: only now does the draft become the latest release.
   publish:
     needs: [windows, mac]
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     permissions:
       contents: write
     steps:
       - name: Publish the release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

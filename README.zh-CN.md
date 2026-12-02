@@ -28,7 +28,7 @@
 
 ## 安装
 
-本仓库为每个正式发布的 Windows 和 Mac 文件提供 GitHub 构建证明。`main` 分支的构建也会为 macOS 预览版、Linux AppImage 和 Debian 软件包生成证明。用 GitHub CLI 验证下载文件时，将 `<downloaded-file>` 换成文件路径。
+本仓库为每个正式发布的 Windows 和 Mac 文件提供 GitHub 构建证明。`main` 分支的预览构建也会为 Windows 安装包、便携版和 Mac 磁盘映像生成证明。用 GitHub CLI 验证下载文件时，将 `<downloaded-file>` 换成文件路径。
 
 ```sh
 gh attestation verify <downloaded-file> --repo fus-cherry/lolPing
@@ -60,7 +60,7 @@ Mac 版需要 Apple 芯片（M1 或更新）的 Mac 和 macOS 13 或更新版本
 
 ### Linux（实验性，X11 和 Wayland）
 
-CI 工作流会为 Linux x64 构建实验性的 AppImage 和 `.deb`，支持 X11 和 Wayland。Alt + 拖动、Ctrl + 拖动的用法与 Windows 相同。Linux 不提供 Caps Lock 触发键或全屏游戏自动检测，AI 队友也不可用。
+可以在 Linux x64 本地构建实验性的 AppImage 和 `.deb`，支持 X11 和 Wayland。Alt + 拖动、Ctrl + 拖动的用法与 Windows 相同。Linux 不提供 Caps Lock 触发键或全屏游戏自动检测，AI 队友也不可用。
 
 - X11：无需设置。
 - Wayland：输入助手读取 `/dev/input`，并通过 `/dev/uinput` 把你的输入转发出去。`.deb` 会在安装时设置好这项访问权限。使用 AppImage 时，lolPing 第一次会显示“设置”按钮（只需输入一次密码），也可以自己运行它给出的命令。

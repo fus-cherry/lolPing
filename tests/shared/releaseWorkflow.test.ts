@@ -145,6 +145,7 @@ describe('release workflow', () => {
     expect(workflow).toContain('\npermissions: {}\n');
     for (const name of ['release', 'windows', 'mac', 'publish']) {
       const text = job(name);
+      expect(text, name).toContain(name === 'mac' ? 'runs-on: macos-latest' : 'runs-on: windows-latest');
       const permissions = text.split('    steps:')[0].match(/^      [a-z-]+: write$/gm)?.map(line => line.trim());
       if (name === 'windows' || name === 'mac') {
         expect(permissions?.sort(), name).toEqual(['attestations: write', 'contents: write', 'id-token: write']);
