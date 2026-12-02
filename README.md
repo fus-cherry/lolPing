@@ -28,7 +28,7 @@ Pings and emotes show up in whole-screen capture, so friends watching your Disco
 
 ## Linux (experimental)
 
-The CI workflow builds an experimental AppImage and `.deb` for Linux x64 on X11 and Wayland. Alt + drag and Ctrl + drag work as on Windows. Caps Lock triggers and automatic fullscreen-game detection are not available, and the AI teammate is off.
+You can build an experimental AppImage and `.deb` locally for Linux x64 on X11 and Wayland. Alt + drag and Ctrl + drag work as on Windows. Caps Lock triggers and automatic fullscreen-game detection are not available, and the AI teammate is off.
 
 - **X11:** nothing to set up.
 - **Wayland:** the input helper reads `/dev/input` and passes your input on through `/dev/uinput`. The `.deb` sets up that access when it installs. For the AppImage, lolPing shows a **Set up** button the first time (it asks for your password once), or you can run the command it shows.
@@ -39,7 +39,7 @@ See [Linux build, installation and testing instructions](docs/linux.md) for the 
 
 ## Install
 
-Each Windows and Mac release file has a GitHub build attestation. CI builds on `main` also attest the macOS preview, Linux AppImage and Debian package. To verify a download, replace `<downloaded-file>` with its path and run the following with the GitHub CLI.
+Each Windows and Mac release file has a GitHub build attestation. CI builds on `main` also attest the Windows installer, portable executable and Mac preview disk image. To verify a download, replace `<downloaded-file>` with its path and run the following with the GitHub CLI.
 
 ```sh
 gh attestation verify <downloaded-file> --repo fus-cherry/lolPing
