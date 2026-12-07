@@ -29,5 +29,7 @@ jobs:
           npm run test:helper
       - name: CQZ behavior regressions
         run: npx --no-install vitest run tests/main/cqz tests/renderer/cqzDesk.test.ts
+      - name: Offscreen Electron room and TLS scenarios
+        run: node tools/cqz-electron-qa/run.mjs
       - name: Full macOS regression suite
         run: npm test
