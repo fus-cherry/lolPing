@@ -294,7 +294,12 @@ export class CqzRuntime extends EventEmitter {
         const rooms = list(a.roomIds, 128);
         if (!rooms || !rooms.length ||
           (a.mode !== 'pauseJoins' && a.mode !== 'mute' && a.mode !== 'unmute' && a.mode !== 'pin' && a.mode !== 'unpin')) return response(false);
-        const results = this.desk.bulk(rooms, a.mode);
+        const results = a.mode === 'pauseJoins'
+          ? Object.fromEntries([...new Set(rooms)].map((id) => {
+            const current = this.desk.snapshot().rooms.find((r) => r.id === id);
+            return [id, !!current && (current.phase === 'open' || current.phase === 'paused') && h.phase(id, 'paused')];
+          }))
+          : this.desk.bulk(rooms, a.mode);
         return { ok: true, results };
       }
       default: return response(false);

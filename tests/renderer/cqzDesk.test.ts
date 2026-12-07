@@ -35,6 +35,8 @@ it('shows host create, preserves the front-room draft while managing a warehouse
   const m = good(desk.decide(back.id, back.epoch, d.id, true))!;
   const first = good(desk.receive(back.id, m.id, m.session, 1, '货到了'));
   desk.setTask(first, true);
+  const stale = good(desk.request(back.id, 'X', '已撤回的申请'));
+  const untouched = good(desk.request(back.id, 'Y', '下一行申请'));
   const replies: { room: string; text: string }[] = [];
   const draw = () => {
     const state: CqzDeskState = { role: 'host', network: 'online', sends: [], ...desk.snapshot() };
@@ -44,6 +46,8 @@ it('shows host create, preserves the front-room draft while managing a warehouse
     state: async () => null, onState: () => () => {},
     command: async (action, args): Promise<CqzDeskReply> => {
       if (action === 'decide') {
+        // The click can race with a cancellation pushed by the other device.
+        if (args?.eventId === stale.id) desk.withdraw(back.id, stale.actorId, stale.id);
         return { ok: desk.decide(String(args?.roomId), Number(args?.roomEpoch), String(args?.eventId), !!args?.approve).ok };
       }
       if (action === 'reply') {
@@ -60,8 +64,15 @@ it('shows host create, preserves the front-room draft while managing a warehouse
     await act(async () => draw());
     expect(pick(root, '＋ 新建房间')).toBeTruthy();
     await type(root.querySelector('textarea')!, '前台保留的草稿');
+    root.querySelector('textarea')!.setSelectionRange(2, 4);
     const inbox = [...root.querySelectorAll('button')].find((b) => /^收件台/.test(b.textContent ?? ''))!;
     await act(async () => inbox.click());
+    const staleRow = document.getElementById('cqz-event-' + stale.id)!;
+    await act(async () => pick(staleRow, '批准').click());
+    expect(desk.snapshot().members.some((m) => m.id === stale.actorId)).toBe(false);
+    expect(desk.snapshot().inbox).toContainEqual(expect.objectContaining({ id: untouched.id,
+      request: expect.objectContaining({ phase: 'pending' }),
+    }));
     const requestRow = document.getElementById('cqz-event-' + c.id)!;
     expect(requestRow.textContent).toContain('仓库 · 小王');
     await act(async () => pick(requestRow, '批准').click());
@@ -73,7 +84,11 @@ it('shows host create, preserves the front-room draft while managing a warehouse
     expect(replies).toEqual([{ room: back.id, text: '收到仓库消息' }]);
     await act(async () => pick(root, '房间概览').click());
     expect(root.querySelector('button[aria-current="page"]')?.textContent).toContain('前台');
+    // Wait for the explicit return-to-editor focus tick.
+    await act(async () => { await new Promise((resolve) => window.requestAnimationFrame(resolve)); });
     expect(root.querySelector('textarea')?.value).toBe('前台保留的草稿');
+    expect(root.querySelector('textarea')?.selectionStart).toBe(2);
+    expect(root.querySelector('textarea')?.selectionEnd).toBe(4);
     expect(desk.snapshot().members.filter((v) => v.roomId === front.id)).toHaveLength(0);
   } finally {
     await act(async () => ui.unmount());
