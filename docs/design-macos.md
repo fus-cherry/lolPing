@@ -46,6 +46,8 @@ The helper stays one C++ program. `decision.cpp`, `commands`, `json`, `output`, 
 - **Secure Event Input** (password fields) hides keyboard events from taps. Every mouse event also carries the modifier flags, so the helper runs `modifierTransitions` on them too before handing the mouse event to `Decision`. Option + drag keeps working.
 - The Alt/Win "mask key" injection is Windows-only; the Mac layer drops `kMaskVk` injections.
 
+CQZ in its default foreground-only mode does not start the event tap. Its window shortcut dispatcher and settings validator share the same denylist for known system chords. See [CQZ shortcuts](cqz-quick-workspace.md).
+
 ### 2.3 Mouse
 
 - Coordinates are `CGEventGetLocation`: global points with the origin at the top-left of the main display. That is Electron's DIP space, so the helper sends points, not pixels.

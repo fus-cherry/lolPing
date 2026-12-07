@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { cqzLocalAction, type CqzLocalInput } from '../../src/shared/cqz/localKeys';
-import { chooseRoomShortcut, parseRoomShortcut, readRoomKeys, roomKeyLabel, switchableRooms } from '../../src/shared/cqz/roomKeys';
+import { cqzLocalAction, cqzLocalReserved, type CqzLocalInput } from '../../src/shared/cqz/localKeys';
+import {
+  DEFAULT_CQZ_ROOM_KEYS, chooseRoomShortcut, parseRoomShortcut, readRoomKeys, roomKeyLabel, roomShortcut, switchableRooms,
+} from '../../src/shared/cqz/roomKeys';
 import type { DeskRoom } from '../../src/shared/cqz/desk';
 import { MOD } from '../../src/shared/keys';
+import { normalizeSettings } from '../../src/shared/settings';
 
 const input: CqzLocalInput = { type: 'keyDown', code: 'KeyT', key: '†', isComposing: false, isAutoRepeat: false,
   control: false, alt: true, shift: false, meta: false };
@@ -66,4 +69,37 @@ it('matches custom local chords in the main window and updates displayed slot la
   expect(cqzLocalAction({ ...input, code: 'Digit4', key: '4', control: true }, custom, host)).toEqual({ kind: 'slot', index: 3 });
   expect(cqzLocalAction({ ...input, code: 'PageDown', key: 'PageDown', control: true }, custom, host)).toEqual({ kind: 'step', delta: 1 });
   expect(cqzLocalAction({ ...input, code: 'Digit4', key: '4', meta: true, alt: false }, custom, host)).toBeNull();
+});
+
+
+const macAccessibility = [
+  { label: 'VoiceOver', code: 'F5', vk: 0x74, mods: MOD.win },
+  { label: 'Accessibility Shortcuts', code: 'F5', vk: 0x74, mods: MOD.win | MOD.alt },
+  { label: 'Invert Colors', code: 'Digit8', vk: 0x38, mods: MOD.win | MOD.alt | MOD.ctrl },
+  { label: 'Increase Contrast', code: 'Period', vk: 0xbe, mods: MOD.win | MOD.alt | MOD.ctrl },
+  { label: 'Decrease Contrast', code: 'Comma', vk: 0xbc, mods: MOD.win | MOD.alt | MOD.ctrl },
+];
+
+it.each(macAccessibility)('leaves $label with macOS on save and dispatch', ({ code, vk, mods }) => {
+  const shortcut = { vk, mods };
+  const event = { ...input, code, key: code, meta: true, shift: false, alt: Boolean(mods & MOD.alt), control: Boolean(mods & MOD.ctrl) };
+  const host = { ...context, canSwitchRoom: true };
+  expect.soft(cqzLocalReserved(shortcut)).toBe(true);
+  for (const field of ['previous', 'next'] as const) {
+    const roomKeys = { ...DEFAULT_CQZ_ROOM_KEYS, [field]: shortcut };
+    expect.soft(readRoomKeys(roomKeys)).toBeNull();
+    expect.soft(normalizeSettings({ cqzRoomKeys: roomKeys }).cqzRoomKeys).toEqual(DEFAULT_CQZ_ROOM_KEYS);
+    expect.soft(roomShortcut(event, roomKeys)).toBeNull();
+    expect.soft(cqzLocalAction(event, { ...bindings, roomKeys }, host)).toBeNull();
+  }
+  expect.soft(cqzLocalAction(event, { ...bindings, text: shortcut }, host)).toBeNull();
+  expect.soft(cqzLocalAction(event, { ...bindings, toggle: shortcut }, host)).toBeNull();
+});
+
+it('rejects a slot modifier group if any slot is a macOS accessibility key', () => {
+  const roomKeys = { ...DEFAULT_CQZ_ROOM_KEYS, slotMods: MOD.win | MOD.alt | MOD.ctrl };
+  expect.soft(readRoomKeys(roomKeys)).toBeNull();
+  expect.soft(normalizeSettings({ cqzRoomKeys: roomKeys }).cqzRoomKeys).toEqual(DEFAULT_CQZ_ROOM_KEYS);
+  expect.soft(roomShortcut({ ...input, code: 'Digit8', control: true, meta: true }, roomKeys)).toBeNull();
+  expect(roomShortcut({ ...input, code: 'Digit8', alt: false, meta: true })).toEqual({ kind: 'slot', index: 7 });
 });

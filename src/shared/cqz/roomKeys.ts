@@ -16,6 +16,9 @@ const systemCommand = new Set([0x09, 0x20, 0x1b, 0xc0, 0xbc, ...'QWHMKXCVAZF'.sp
 
 export function cqzSystemReserved(binding: Hotkey): boolean {
   const { mods, vk } = binding;
+  // Apple’s VoiceOver toggle, Accessibility Shortcuts panel, and optional display shortcuts.
+  if (vk === 0x74 && (mods === MOD.win || mods === (MOD.win | MOD.alt))) return true;
+  if (mods === (MOD.ctrl | MOD.alt | MOD.win) && [0x38, 0xbc, 0xbe].includes(vk)) return true;
   return ((mods & MOD.win) !== 0 && (systemCommand.has(vk) ||
     ((mods & MOD.shift) !== 0 && vk >= 0x33 && vk <= 0x35))) ||
     (mods === MOD.ctrl && ([0x20, 0x25, 0x26, 0x27, 0x28].includes(vk) || (vk >= 0x70 && vk <= 0x79)));
@@ -29,6 +32,8 @@ export function roomShortcut(key: RoomKey, bindings: Readonly<CqzRoomKeys> = DEF
   const vk = codeToVk(key.code);
   if (vk === null) return null;
   const pair = { vk, mods: modsOf(key) };
+  // Do not dispatch a reserved chord even from an old or stale settings snapshot.
+  if (roomReserved(pair)) return null;
   if (equals(pair, bindings.previous)) return { kind: 'step', delta: -1 };
   if (equals(pair, bindings.next)) return { kind: 'step', delta: 1 };
   return pair.mods === bindings.slotMods && roomDigit(vk) ? { kind: 'slot', index: vk - 0x31 } : null;
