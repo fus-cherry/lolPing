@@ -87,7 +87,7 @@ it('admits multiple guests on one room invite while routing another room in para
     expect(host.dispatch(desk.audience(B.id)!, [], '仓库还在线')).toBeTruthy();
 
     const p = parseInvite(w, true)!;
-    expect(wrongHost.join(makeInvite({ ...p, cert: (await createIdentity()).cert }))).toBe(true);
+    expect(wrongHost.join(makeInvite({ ...p, cert: (await createIdentity()).trust }))).toBe(true);
     await until(() => wrongHost.snapshot().phase === 'error');
     expect(desk.snapshot().members.map((m) => m.name)).not.toContain('invalidTLS');
     const oldRoomC = desk.audience(B.id)!;

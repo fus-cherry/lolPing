@@ -79,7 +79,7 @@ export class CqzHost extends EventEmitter {
     const addr = server.address();
     if (!addr || typeof addr === 'string') throw new Error('bad address');
     this.endpoint = { host, port: addr.port };
-    this.cert = identity.cert;
+    this.cert = identity.trust;
   }
 
   private cert: string | undefined;

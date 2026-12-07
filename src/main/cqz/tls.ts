@@ -3,7 +3,7 @@ import { createServer, connect, type Server, type TLSSocket } from 'node:tls';
 import { isIP } from 'node:net';
 import forge from 'node-forge';
 
-export type CqzCertificate = { key: string; cert: string };
+export type CqzCertificate = { key: string; cert: string; trust: string };
 export type CqzInvite = { roomId: string; secret: string; host: string; port: number; cert: string };
 export type WireObject = Record<string, unknown>;
 const NAME = 'cqz.lan';
@@ -41,36 +41,53 @@ export function record(data: unknown): data is WireObject {
   return typeof data === 'object' && data !== null && !Array.isArray(data);
 }
 
-/** Generate a host identity once; applications keep the private key in protected storage. */
+/** Private to this host: an ephemeral signing key makes one local root and one TLS leaf.
+ * The root key is never persisted. The invitation includes only the root certificate. */
 export async function createIdentity(): Promise<CqzCertificate> {
-  const pair = await new Promise<{ publicKey: string; privateKey: string }>((resolve, reject) => {
+  const generate = () => new Promise<{ publicKey: string; privateKey: string }>((resolve, reject) => {
     generateKeyPair('rsa', {
       modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
       publicKeyEncoding: { type: 'spki', format: 'pem' },
     }, (e, publicKey, privateKey) => e ? reject(e) : resolve({ publicKey, privateKey }));
   });
-  const c = forge.pki.createCertificate();
-  c.publicKey = forge.pki.publicKeyFromPem(pair.publicKey);
-  c.serialNumber = '01' + randomBytes(19).toString('hex');
-  c.validity.notBefore = new Date(Date.now() - 86_400_000);
-  c.validity.notAfter = new Date(Date.now() + 365 * 86_400_000 * 5);
-  c.setSubject([{ name: 'commonName', value: NAME }]);
-  c.setIssuer(c.subject.attributes);
-  c.setExtensions([
+  const [anchor, endpoint] = await Promise.all([generate(), generate()]);
+  const create = (publicKey: string) => {
+    const c = forge.pki.createCertificate();
+    c.publicKey = forge.pki.publicKeyFromPem(publicKey);
+    c.serialNumber = '01' + randomBytes(19).toString('hex');
+    c.validity.notBefore = new Date(Date.now() - 86_400_000);
+    c.validity.notAfter = new Date(Date.now() + 365 * 86_400_000 * 5);
+    return c;
+  };
+  const ca = create(anchor.publicKey);
+  ca.setSubject([{ name: 'commonName', value: 'CQZ Local CA ' + randomBytes(8).toString('hex') }]);
+  ca.setIssuer(ca.subject.attributes);
+  ca.setExtensions([
+    { name: 'basicConstraints', cA: true, pathLenConstraint: 0, critical: true },
+    { name: 'keyUsage', keyCertSign: true, cRLSign: true, critical: true },
+    { name: 'subjectKeyIdentifier' },
+  ]);
+  const sign = forge.pki.privateKeyFromPem(anchor.privateKey);
+  ca.sign(sign, forge.md.sha256.create());
+  const leaf = create(endpoint.publicKey);
+  leaf.setSubject([{ name: 'commonName', value: NAME }]);
+  leaf.setIssuer(ca.subject.attributes);
+  leaf.setExtensions([
     { name: 'basicConstraints', cA: false },
-    { name: 'keyUsage', digitalSignature: true, keyEncipherment: true },
+    { name: 'keyUsage', digitalSignature: true, keyEncipherment: true, critical: true },
     { name: 'extKeyUsage', serverAuth: true },
     { name: 'subjectAltName', altNames: [{ type: 2, value: NAME }] },
   ]);
-  c.sign(forge.pki.privateKeyFromPem(pair.privateKey), forge.md.sha256.create());
-  return { key: pair.privateKey, cert: forge.pki.certificateToPem(c) };
+  leaf.sign(sign, forge.md.sha256.create());
+  const trust = forge.pki.certificateToPem(ca);
+  return { key: endpoint.privateKey, cert: forge.pki.certificateToPem(leaf) + trust, trust };
 }
 
 export function newListener(identity: CqzCertificate, callback: (socket: TLSSocket) => void): Server {
-  return createServer({ ...identity, minVersion: 'TLSv1.3', handshakeTimeout: 5000 }, callback);
+  return createServer({ key: identity.key, cert: identity.cert, minVersion: 'TLSv1.3', handshakeTimeout: 5000 }, callback);
 }
 
-/** Exactly one self-signed certificate from the invite acts as this connection's trust anchor. */
+/** Only the room's pinned root certificate augments the per-connection trust store. */
 export function openPeer(invite: CqzInvite): TLSSocket {
   return connect({
     host: invite.host, port: invite.port, servername: NAME, ca: [invite.cert],

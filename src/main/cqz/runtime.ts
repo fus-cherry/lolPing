@@ -47,6 +47,7 @@ export class CqzRuntime extends EventEmitter {
   private lastRooms = '';
   private keepHistory = true;
   private storageUsable = true;
+  private loaded = false;
   private stopping = false;
   private networkEnabled = true;
   private listenerWork: Promise<void> = Promise.resolve();
@@ -93,7 +94,7 @@ export class CqzRuntime extends EventEmitter {
 
   async start(enabled = true): Promise<void> {
     this.networkEnabled = enabled;
-    if (!this.host) return;
+    if (!this.host) { this.loaded = true; this.emit('state'); return; }
     const file = join(this.dir, 'cqz-desk-v2.sec');
     try {
       const saved = await readFile(file);
@@ -116,6 +117,7 @@ export class CqzRuntime extends EventEmitter {
         this.desk.restoreRooms(data);
       } catch { /* a new install has no preview database */ }
     }
+    this.loaded = true;
     await this.updateListener();
     this.watchTimer = setInterval(() => {
       const address = lanInterfaces()[0] ?? '';
@@ -184,6 +186,7 @@ export class CqzRuntime extends EventEmitter {
   async command(action: unknown, input: unknown): Promise<CqzDeskReply> {
     if (typeof action !== 'string') return response(false);
     if (!this.networkEnabled || this.stopping) return response(false, 'roomsDisabled');
+    if (!this.loaded || !this.storageUsable) return response(false, 'roomsStarting');
     const a = record(input) ? input : {};
     if (this.guest) {
       switch (action) {
@@ -362,7 +365,7 @@ export class CqzRuntime extends EventEmitter {
       if (this.stopping || !this.networkEnabled) { await this.host.close(); return; }
       this.boundHost = host;
       try {
-        this.advertiseStop = advertiseCqz(this.identity.cert, host, port, () => this.emit('discoveryError'));
+        this.advertiseStop = advertiseCqz(this.identity.trust, host, port, () => this.emit('discoveryError'));
       } catch { /* direct address in the invite remains usable */ }
       this.network = 'online';
     } catch { this.network = 'unavailable'; }
@@ -393,7 +396,8 @@ export class CqzRuntime extends EventEmitter {
     catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
     if (encrypted) {
       const pair: unknown = JSON.parse(safeStorage.decryptString(encrypted));
-      if (record(pair) && typeof pair.cert === 'string' && typeof pair.key === 'string') return { key: pair.key, cert: pair.cert };
+      if (record(pair) && typeof pair.cert === 'string' && typeof pair.key === 'string' && typeof pair.trust === 'string')
+        return { key: pair.key, cert: pair.cert, trust: pair.trust };
       throw new Error('Stored CQZ identity is invalid');
     }
     const pair = await createIdentity();
@@ -415,7 +419,7 @@ export class CqzRuntime extends EventEmitter {
   }
 
   private async persist(): Promise<void> {
-    if (!this.host || !this.storageUsable || !safeStorage.isEncryptionAvailable() ||
+    if (!this.host || !this.loaded || !this.storageUsable || !safeStorage.isEncryptionAvailable() ||
       (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')) return;
     // Authenticated storage and application metadata share one atomic commit.
     const state = this.desk.history();

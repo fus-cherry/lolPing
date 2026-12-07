@@ -26,6 +26,7 @@ const errors = (say: Say, err: string): string => ({
   requestChanged: say('该请求已变化或过期', 'The request changed or expired'),
   unknownCommand: say('无法识别命令。可用 /ready、/ff、/noff。', 'Unknown command. Use /ready, /ff or /noff.'),
   choosePrompt: say('请先选中一个客端或在收件台打开具体请求。', 'Select one guest or answer the specific request in Inbox.'),
+  roomsStarting: say('正在读取房间资料，或本机存储不可用。', 'Room data is loading or local storage is not available.'),
   roomsDisabled: say('房间功能已关闭', 'Rooms are disabled'),
   inviteUnavailable: say('房间须开放且主端局域网在线', 'The room and its LAN listener must be open'),
   noRecipients: say('当前房间没有在线收件人', 'No recipients are online in this room'),

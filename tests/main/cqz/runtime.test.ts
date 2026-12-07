@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -37,7 +37,7 @@ vi.mock('../../../src/main/cqz/service', async () => {
 vi.mock('../../../src/main/cqz/discovery', () => ({ advertiseCqz: calls.publish, discoverCqz: vi.fn() }));
 vi.mock('../../../src/main/cqz/tls', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../../src/main/cqz/tls')>(),
-  createIdentity: async () => ({ key: 'test key', cert: 'test cert' }),
+  createIdentity: async () => ({ key: 'test key', cert: 'test cert', trust: 'test ca' }),
 }));
 import { CqzRuntime } from '../../../src/main/cqz/runtime';
 
@@ -78,4 +78,23 @@ it('disconnects the guest and blocks sending while rooms are disabled', async ()
   expect(calls.leave).toHaveBeenCalledOnce();
   expect(await rt.command('send', { text: 'cannot send' })).toMatchObject({ error: 'roomsDisabled' });
   await rt.close();
+});
+
+it('does not allow user actions or overwrite saved rooms while reading storage', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cqz-load-'));
+  const file = join(dir, 'cqz-desk-v2.sec');
+  const first = new CqzRuntime('host', dir, () => 'Host');
+  const saved = 'invalid encrypted file - do not overwrite';
+  await writeFile(file, saved);
+  try {
+    const starting = first.start();
+    expect(await first.command('create', { name: '未加载时的新房' })).toMatchObject({ error: 'roomsStarting' });
+    await starting;
+    expect(await first.command('create', { name: '存储损坏时的新房' })).toMatchObject({ error: 'roomsStarting' });
+    await first.close();
+    expect(await readFile(file, 'utf8')).toBe(saved);
+    expect(calls.listen).not.toHaveBeenCalled();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
