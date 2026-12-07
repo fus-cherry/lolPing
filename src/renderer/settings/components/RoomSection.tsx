@@ -195,13 +195,18 @@ function CqzCard({ state }: { state: CqzState }) {
       <div className="card roomJoin">
         <span className="icon"><PeopleCommunity24Regular /></span>
         <div className="lbl">{t.cqzTitle}</div>
-        <div className="ctl">
-          <Button disabled={busy || state.pairs.length > 0} appearance={state.role === 'host' ? 'primary' : 'secondary'}
-            onClick={() => void run('host')}>{t.cqzHost}</Button>
-          <Button disabled={busy || state.pairs.length > 0} appearance={state.role === 'guest' ? 'primary' : 'secondary'}
-            onClick={() => void run('guest')}>{t.cqzGuest}</Button>
-          {state.role ? <Button disabled={busy || state.pairs.length > 0} onClick={() => void run('exit')}>{t.cqzExit}</Button> : null}
-        </div>
+        {state.fixedRole ? (
+          <span className="badge">{state.role === 'host' ? t.cqzHost : t.cqzGuest}</span>
+        ) : (
+          <div className="ctl">
+            <Button disabled={busy || state.pairs.length > 0} appearance={state.role === 'host' ? 'primary' : 'secondary'}
+              onClick={() => void run('host')}>{t.cqzHost}</Button>
+            <Button disabled={busy || state.pairs.length > 0} appearance={state.role === 'guest' ? 'primary' : 'secondary'}
+              onClick={() => void run('guest')}>{t.cqzGuest}</Button>
+            {state.role ? <Button disabled={busy || state.pairs.length > 0}
+              onClick={() => void run('exit')}>{t.cqzExit}</Button> : null}
+          </div>
+        )}
         {state.role === 'host' ? (
           <Button disabled={busy || state.pairs.length >= 16} onClick={() => void run('invite')}>{t.cqzInvite}</Button>
         ) : null}

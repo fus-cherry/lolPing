@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planLanAudience, resolveLanAudience } from '../../src/shared/lanRecipients';
+import { parseCqzBuildRole, planLanAudience, resolveLanAudience } from '../../src/shared/lanRecipients';
 
 const a = { id: 'pair-a', name: '客端' };
 const b = { id: 'pair-b', name: '客端' };
@@ -25,5 +25,15 @@ describe('LAN recipients', () => {
     expect(resolveLanAudience(audience, 'all', [a, b, c])).toEqual({ ok: true, ids: [a.id, b.id] });
     expect(resolveLanAudience(audience, 'all', [a, c])).toEqual({ ok: false, reason: 'changed' });
     expect(resolveLanAudience(audience, [c.id], [a, b, c])).toEqual({ ok: false, reason: 'changed' });
+  });
+});
+
+describe("parseCqzBuildRole", () => {
+  it("accepts only host and guest in the signed package manifest", () => {
+    expect(parseCqzBuildRole(JSON.stringify({ cqzBuildRole: "host" }))).toBe("host");
+    expect(parseCqzBuildRole(JSON.stringify({ cqzBuildRole: "guest" }))).toBe("guest");
+    for (const manifest of ["{}", "null", "false", "invalid", JSON.stringify({ cqzBuildRole: "classic" })]) {
+      expect(parseCqzBuildRole(manifest)).toBeNull();
+    }
   });
 });

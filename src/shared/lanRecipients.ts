@@ -33,9 +33,20 @@ export function resolveLanAudience(
 }
 
 export type CqzRole = 'host' | 'guest';
+// The signed package manifest sets this for dedicated macOS builds only.
+export function parseCqzBuildRole(manifest: string): CqzRole | null {
+  try {
+    const role: unknown = JSON.parse(manifest)?.cqzBuildRole;
+    return role === 'host' || role === 'guest' ? role : null;
+  } catch {
+    return null;
+  }
+}
+
 export type CqzAction = 'get' | 'host' | 'guest' | 'invite' | 'join' | 'remove' | 'copy' | 'open-text' | 'signal' | 'exit';
 export interface CqzState {
   role: CqzRole | null;
+  fixedRole?: boolean;
   pairs: { id: string; name: string | null; invite: string | null; online: boolean; signals: boolean; signalEligible: boolean }[];
   error?: boolean;
 }

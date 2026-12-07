@@ -48,7 +48,7 @@ import { RELAYS } from './relays';
 import { RelayTransport } from './relayTransport';
 import { OverlayManager, type AskClick, type AskRelease, type SharedEmote, type SharedPing } from './overlayManager';
 import {
-  assetPath, buildResourcePath, contextHelperPath, helperExePath, IS_LINUX, IS_MAC, IS_PORTABLE, linuxSetupScriptPath, PLATFORM,
+  assetPath, buildResourcePath, contextHelperPath, CQZ_BUILD_ID, CQZ_BUILD_ROLE, helperExePath, IS_LINUX, IS_MAC, IS_PORTABLE, linuxSetupScriptPath, PLATFORM,
   PORTABLE_DATA_DIR, settingsDir,
 } from './paths';
 import { deriveRoomKeys } from './roomCrypto';
@@ -104,7 +104,13 @@ if (IS_LINUX) {
 }
 
 registerAppScheme();
-app.setAppUserModelId('com.lolping.app');
+app.setAppUserModelId(CQZ_BUILD_ID ?? 'com.lolping.app');
+if (CQZ_BUILD_ROLE) {
+  const data = settingsDir();
+  mkdirSync(data, { recursive: true });
+  app.setPath('userData', data);
+  app.setPath('sessionData', join(data, 'session'));
+}
 
 // A portable build keeps everything Electron would put in appData (the MCP socket and token, session data, logs) beside its
 // executable too. Set before the single-instance lock, which lives in userData: an installed and a portable lolPing can then
@@ -280,7 +286,7 @@ function start(): void {
   const testUrl = process.env.LOLPING_UPDATE_TEST_URL || undefined;
   // Linux packages are updated manually until a Linux release feed is published. A portable build is replaced by hand too:
   // electron-updater would download the installer and turn it into an installed copy.
-  const updater = !IS_LINUX && !IS_PORTABLE && (app.isPackaged || testUrl) ? createUpdater() : null;
+  const updater = !CQZ_BUILD_ROLE && !IS_LINUX && !IS_PORTABLE && (app.isPackaged || testUrl) ? createUpdater() : null;
   function createUpdater(): Updater {
     const backend = IS_MAC
       ? new MacBackend({
@@ -792,7 +798,10 @@ function start(): void {
       syncSuspended();
     }
   };
-  const cqzState = (): CqzState => cqz?.settingsState() ?? { role: null, pairs: [] };
+  const cqzState = (): CqzState => ({
+    ...(cqz?.settingsState() ?? { role: null, pairs: [] }),
+    ...(CQZ_BUILD_ROLE ? { fixedRole: true } : {}),
+  });
   const pushCqz = () => {
     if (quitting) return;
     if (cqz && !cqz.state().length) history.clear();
@@ -803,7 +812,7 @@ function start(): void {
     sendToSettings(SETTINGS_CH.cqzChanged, cqzState());
   };
   const setCqzRole = (role: CqzRole) => {
-    if (cqz?.role === role || cqz?.state().length) return;
+    if ((CQZ_BUILD_ROLE && role !== CQZ_BUILD_ROLE) || cqz?.role === role || cqz?.state().length) return;
     closeTextWindow();
     cqz?.close();
     room.leave();
@@ -835,7 +844,7 @@ function start(): void {
     if (!featureOn(settings, 'rooms')) return { ...cqzState(), error: true };
     let ok = true;
     if (action === 'host' || action === 'guest') { setCqzRole(action); ok = cqz?.role === action; }
-    else if (action === 'exit' && cqz && !cqz.state().length) {
+    else if (action === 'exit' && !CQZ_BUILD_ROLE && cqz && !cqz.state().length) {
       cqz = null;
       store.update({ cqzRole: null });
       pushCqz();
@@ -1438,7 +1447,8 @@ function start(): void {
   syncRoomFlags();
   room.setInternetAllowed(settings.allowInternet);
   pushRoom();
-  if (settings.cqzRole) setCqzRole(settings.cqzRole);
+  const initialCqzRole = CQZ_BUILD_ROLE ?? settings.cqzRole;
+  if (initialCqzRole) setCqzRole(initialCqzRole);
   else if (settings.rejoinRoom && settings.lastRoomCode && featureOn(settings, 'rooms')) void room.join(settings.lastRoomCode);
   if (IS_MAC) {
     // A menu bar app: open settings only when there is something to do, otherwise point at the menu bar icon.

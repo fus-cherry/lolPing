@@ -1,5 +1,7 @@
 import { app, type BrowserWindow } from 'electron';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { parseCqzBuildRole } from '../shared/lanRecipients';
 import { platformOf, type Platform } from '../shared/platform';
 import { APP_SCHEME } from './appProtocol';
 import { portableDataDir } from './portable';
@@ -50,7 +52,11 @@ export const PORTABLE_DATA_DIR: string | null = portableDataDir({
 export const IS_PORTABLE = PORTABLE_DATA_DIR !== null;
 
 /** Settings, emotes and caches: Electron's appData/lolPing for an installed build, the `data` folder beside a portable one. */
-export const settingsDir = (): string => PORTABLE_DATA_DIR ?? join(app.getPath('appData'), 'lolPing');
+export const CQZ_BUILD_ROLE = IS_MAC && app.isPackaged
+  ? parseCqzBuildRole(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')) : null;
+export const CQZ_BUILD_ID = CQZ_BUILD_ROLE ? `com.fuscherry.cqz.${CQZ_BUILD_ROLE}` : null;
+export const settingsDir = (): string =>
+  PORTABLE_DATA_DIR ?? join(app.getPath('appData'), CQZ_BUILD_ROLE ? `CQZ-${CQZ_BUILD_ROLE}` : 'lolPing');
 
 /** Where `page` is served from: the Vite dev server in development, lolping://app in production. `hash` is without the #. */
 export function pageUrl(page: Page, hash = ''): string {

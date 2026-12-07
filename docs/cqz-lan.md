@@ -28,6 +28,15 @@ before changing role or returning to classic rooms.
   do not start or use public room relays. Other opt-in app functions such as AI
   and the separate update checker keep their original behavior.
 
+## Dedicated macOS test builds
+
+After running `npm run build:helper` and `npm run build`, package each arm64 role
+with `node tools/cqz-mac-package.mjs host` or `node tools/cqz-mac-package.mjs guest`
+using a Developer ID Application signing identity. Each build fixes its role
+and has a distinct app ID and data folder. Neither test build checks for updates.
+Test on separate Macs on the same LAN, with only one instance using the room
+network on each Mac. Packaging does not submit to Apple for notarization.
+
 ## Verification
 
 Test host + two guests on one LAN with no WAN access. Verify that A alone
