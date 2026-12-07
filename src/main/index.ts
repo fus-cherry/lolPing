@@ -792,16 +792,7 @@ function start(): void {
       syncSuspended();
     }
   };
-  const cqzState = (): CqzState => {
-    const signals = cqz?.signalTarget();
-    return {
-      role: cqz?.role ?? null,
-      pairs: cqz?.state().map(({ id, invite, members }) => {
-        const remote = members.find((m) => !m.self);
-        return { id, invite, name: remote?.name ?? null, online: remote?.path === 'lan', signals: signals === id };
-      }) ?? [],
-    };
-  };
+  const cqzState = (): CqzState => cqz?.settingsState() ?? { role: null, pairs: [] };
   const pushCqz = () => {
     if (quitting) return;
     if (cqz && !cqz.state().length) history.clear();

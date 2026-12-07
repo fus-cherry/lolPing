@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { planLanAudience, resolveLanAudience, type LanAudience, type LanRecipient } from '../shared/lanRecipients';
+import { planLanAudience, resolveLanAudience, type CqzState, type LanAudience, type LanRecipient } from '../shared/lanRecipients';
 import type { EmoteRef } from '../shared/emotes';
 import type { PingId } from '../shared/pings';
 import type { JoinResult, RoomStateCore } from '../shared/room';
@@ -13,6 +13,8 @@ type Role = 'host' | 'guest';
 type Pairing = { code: string; room: RoomManager };
 type Spot = { d: number; x: number; y: number };
 const HOST_LIMIT = 16;
+const canRouteSignals = (pair: RoomStateCore): boolean => pair.phase === 'active' && pair.lan === 'ok' &&
+  pair.members.some((m) => !m.self && m.path === 'lan' && !m.needsUpdate);
 
 /** One independent LAN room per invite. The guest never joins a shared host-wide room. */
 export class LanPairings extends EventEmitter {
@@ -72,15 +74,28 @@ export class LanPairings extends EventEmitter {
   }
 
   selectSignalTarget(id: string): boolean {
-    if (!this.pairs.has(id)) return false;
+    if (this.role !== 'host' || !this.state().some((p) => p.id === id && canRouteSignals(p))) return false;
     this.signalId = id;
     this.emit('state');
     return true;
   }
 
-  signalTarget(): string | null {
-    const ready = this.state().filter((p) => p.phase === 'active' && p.lan === 'ok' &&
-      p.members.some((m) => !m.self && m.path === 'lan' && !m.needsUpdate));
+  settingsState(): CqzState {
+    const pairs = this.state();
+    const signals = this.signalTarget(pairs);
+    return {
+      role: this.role,
+      pairs: pairs.map((pair) => {
+        const { id, invite, members } = pair;
+        const remote = members.find((m) => !m.self);
+        return { id, invite, name: remote?.name ?? null, online: remote?.path === 'lan',
+          signals: signals === id, signalEligible: canRouteSignals(pair) };
+      }),
+    };
+  }
+
+  signalTarget(pairs = this.state()): string | null {
+    const ready = pairs.filter(canRouteSignals);
     if (this.signalId !== null) return ready.some((p) => p.id === this.signalId) ? this.signalId : null;
     return ready.length === 1 ? ready[0].id : null;
   }

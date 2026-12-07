@@ -36,6 +36,6 @@ export type CqzRole = 'host' | 'guest';
 export type CqzAction = 'get' | 'host' | 'guest' | 'invite' | 'join' | 'remove' | 'copy' | 'open-text' | 'signal' | 'exit';
 export interface CqzState {
   role: CqzRole | null;
-  pairs: { id: string; name: string | null; invite: string | null; online: boolean; signals: boolean }[];
+  pairs: { id: string; name: string | null; invite: string | null; online: boolean; signals: boolean; signalEligible: boolean }[];
   error?: boolean;
 }

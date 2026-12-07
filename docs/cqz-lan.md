@@ -20,7 +20,9 @@ before changing role or returning to classic rooms.
   peer. With several pairings, set a **Signal recipient** before sharing those
   gestures or using the roster and vote commands. This target is separate
   from the recipients selected for each text message. Votes and their keyboard
-  commands are scoped to that one active pairing, not sent to the group.
+  commands are scoped to that one active pairing, not sent to the group. If the
+  selected guest is removed or disconnects, signals are not redirected. Select
+  an available guest under **Settings → Room**, even if only one remains.
 - The pairing code is separate from classic rooms. A pair uses the existing
   authenticated packet format with a separate key for its code. The CQZ roles
   do not start or use public room relays. Other opt-in app functions such as AI

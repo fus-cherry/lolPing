@@ -57,6 +57,8 @@ describe('LanPairings', () => {
       const inviteB = h.state().find((pair) => pair.id === idB)?.invite;
       if (!idA || !idB || !inviteA || !inviteB) throw new Error('invites not created');
       expect(inviteA).not.toEqual(inviteB);
+      expect(h.selectSignalTarget(idA)).toBe(false);
+      expect(h.settingsState().pairs.every((pair) => !pair.signalEligible)).toBe(true);
       expect(await Promise.all([a.pairing.join(inviteA), b.pairing.join(inviteB)])).toMatchObject([{ ok: true }, { ok: true }]);
       expect((await a.pairing.join(inviteB)).ok).toBe(false);
       const ready = () => h.audience().kind === 'choose' &&
@@ -90,9 +92,26 @@ describe('LanPairings', () => {
       expect(b.pings).toHaveLength(0);
       h.remove(idA);
       expect(h.signalTarget()).toBe(null);
+      expect(h.activeRoom()).toBeUndefined();
+      expect(h.settingsState().pairs).toMatchObject([{ id: idB, signals: false, signalEligible: true }]);
+      expect(h.selectSignalTarget(idA)).toBe(false);
+      h.sendPing('push', spot);
+      await new Promise<void>((resolve) => queueMicrotask(resolve));
+      expect(a.pings).toHaveLength(1);
+      expect(b.pings).toHaveLength(0);
+      expect(h.selectSignalTarget(idB)).toBe(true);
+      expect(h.activeRoom()?.state().members.filter((m) => !m.self).map((m) => m.name)).toEqual(['b']);
+      expect(h.settingsState().pairs).toMatchObject([{ id: idB, signals: true, signalEligible: true }]);
+      h.sendPing('push', spot);
       expect(h.sendText(audience, 'all', 'stale', spot).ok).toBe(false);
       expect(host.socket.status).toBe('ok');
       expect(h.audience()).toEqual({ kind: 'direct', id: idB });
+      expect(h.sendText(h.audience(), [], 'direct to remaining b', spot).ok).toBe(true);
+      await new Promise<void>((resolve) => queueMicrotask(resolve));
+      expect(a.pings).toHaveLength(1);
+      expect(b.pings).toHaveLength(1);
+      expect(a.received.map((line) => line.text)).toEqual(['only a', 'both']);
+      expect(b.received.map((line) => line.text)).toEqual(['both', 'direct to remaining b']);
     } finally {
       h.close();
       a.pairing.close();

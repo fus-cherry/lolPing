@@ -230,7 +230,7 @@ function CqzCard({ state }: { state: CqzState }) {
             {pair.invite && !pair.name
               ? <Button disabled={busy} onClick={() => void run('copy', pair.id)}>{t.roomCopy}</Button>
               : null}
-            {state.role === 'host' && pair.online && state.pairs.length > 1 && !pair.signals
+            {state.role === 'host' && pair.signalEligible && !pair.signals
               ? <Button disabled={busy} onClick={() => void run('signal', pair.id)}>{t.cqzUseForSignals}</Button>
               : null}
             <Button disabled={busy} onClick={() => void run('remove', pair.id)}>{t.roomLeave}</Button>
