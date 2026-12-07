@@ -22,7 +22,7 @@ import type { RoomState } from '../shared/room';
 import type { VoteKind } from '../shared/roomProtocol';
 import { formatRoomCode, parseRoomCode } from '../shared/roomCode';
 import { sameTagRgb, tagWire } from '../shared/roomColors';
-import { askKeyHeld, asksOnPing, overlaySettings, soundLevel, type Settings } from '../shared/settings';
+import { askKeyHeld, asksOnPing, normalizeSettings, overlaySettings, soundLevel, type Settings } from '../shared/settings';
 import type { Spot } from '../shared/teammate/askMachine';
 import { rememberApp } from '../shared/teammate/appRules';
 import type { ThreadRecord } from '../shared/teammate/history';
@@ -247,6 +247,15 @@ function start(): void {
   }
   const store = new SettingsStore(settingsDir(), undefined, PLATFORM, { name: osUserName(), color: randomInt(8) });
   let settings = store.load();
+  if (store.firstRun && CQZ_BUILD_PROTOCOL === 2 && CQZ_BUILD_ROLE) {
+    // Migrate neutral preferences only. Never import old invitations, credentials or identity.
+    try {
+      const raw: unknown = JSON.parse(readFileSync(join(app.getPath('appData'), `CQZ-${CQZ_BUILD_ROLE}`, 'settings.json'), 'utf8'));
+      const { trigger, toggleHotkey, textHotkey, panelKey, emoteTrigger, volume, muted, tickSound, language, wheelSizePx } =
+        normalizeSettings(raw, PLATFORM);
+      settings = store.update({ trigger, toggleHotkey, textHotkey, panelKey, emoteTrigger, volume, muted, tickSound, language, wheelSizePx });
+    } catch { /* no compatible predecessor */ }
+  }
   const devDeskRole = !app.isPackaged && (process.env.CQZ_V2_ROLE === 'host' || process.env.CQZ_V2_ROLE === 'guest')
     ? process.env.CQZ_V2_ROLE : undefined;
   const deskRole = CQZ_BUILD_PROTOCOL === 2 ? CQZ_BUILD_ROLE : devDeskRole;
