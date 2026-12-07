@@ -2,8 +2,10 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, expect, it, vi } from 'vitest';
+import type { CqzDesk } from '../../../src/main/cqz/desk';
+import type { DeskAudience, DeskSelection } from '../../../src/shared/cqz/desk';
 
-const calls = vi.hoisted(() => ({ listen: vi.fn(), close: vi.fn(), leave: vi.fn(), publish: vi.fn(), stop: vi.fn() }));
+const calls = vi.hoisted(() => ({ listen: vi.fn(), close: vi.fn(), leave: vi.fn(), publish: vi.fn(), stop: vi.fn(), dispatch: vi.fn(), signal: vi.fn(), desks: [] as CqzDesk[] }));
 
 vi.mock('electron', () => ({
   clipboard: { writeText: vi.fn() },
@@ -22,6 +24,9 @@ vi.mock('../../../src/main/cqz/service', async () => {
   const { EventEmitter } = await import('node:events');
   return {
     CqzHost: class extends EventEmitter {
+      constructor(desk: CqzDesk) { super(); calls.desks.push(desk); }
+      dispatch = calls.dispatch;
+      sendSignal = calls.signal;
       listen = calls.listen;
       close = calls.close;
       snapshotDispatches = () => [];
@@ -44,6 +49,7 @@ import { CqzRuntime } from '../../../src/main/cqz/runtime';
 
 beforeEach(() => {
   vi.clearAllMocks();
+  calls.desks.length = 0;
   calls.listen.mockResolvedValue(undefined);
   calls.close.mockResolvedValue(undefined);
   calls.publish.mockReturnValue(calls.stop);
@@ -121,6 +127,58 @@ it('keeps explicit ordering and the last room across a host restart', async () =
   } finally {
     await first.close();
     await restored.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('routes tray actions to their captured room without changing the active room or expanding the audience', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cqz-quick-route-'));
+  const rt = new CqzRuntime('host', dir, () => 'Host');
+  const desk = calls.desks[0];
+  const add = (roomId: string, actorId: string) => {
+    const join = desk.request(roomId, actorId, '同名客端');
+    if (!join.ok) throw Error('join request');
+    const response = desk.decide(roomId, join.value.roomEpoch, join.value.id, true);
+    if (!response.ok || !response.value) throw Error('approve');
+    return response.value;
+  };
+  try {
+    await rt.start();
+    const front = (await rt.command('create', { name: '前台' })).roomId!;
+    const back = (await rt.command('create', { name: '仓库' })).roomId!;
+    await rt.command('focusRoom', { roomId: front });
+    const a = add(front, 'deviceAAAA');
+    const b = add(back, 'deviceBBBB'), c = add(back, 'deviceCCCC');
+    calls.dispatch.mockImplementation((audience: DeskAudience, selection: DeskSelection) => desk.target(audience, selection).ok);
+    calls.signal.mockReturnValue(true);
+    const text = rt.quickText(back)!;
+    expect(text.roomName).toBe('仓库');
+    expect(text.options.map((m) => m.name)).toEqual(['同名客端 · deviceBB', '同名客端 · deviceCC']);
+    const newPeer = add(back, 'deviceDDDD');
+    expect(text.submit('仓库提醒', 'all')).toBe('sent');
+    expect(calls.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({
+      roomId: back, options: [{ id: b.id, session: b.session }, { id: c.id, session: c.session }],
+    }), 'all', '仓库提醒');
+    expect(text.submit('不能发', [a.id])).toBe('recipientChanged');
+    expect(text.submit('不能补进新人', [newPeer.id])).toBe('recipientChanged');
+    const epoch = desk.audience(back)!.roomEpoch;
+    const ping = { kind: 'ping' as const, id: 'danger' as const, d: 1, x: .5, y: .5 };
+    expect(rt.quickSignal(back, b, ping, epoch)).toBe(true);
+    expect(calls.signal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: b.id, roomId: back }), ping);
+    expect(rt.quickSignal(back, a, ping, epoch)).toBe(false);
+    expect(desk.remove(back, b.id, b.session)).toBe(true);
+    add(back, b.id);
+    expect(rt.quickSignal(back, b, ping, epoch)).toBe(false);
+    expect(text.submit('旧连接', [b.id])).toBe('recipientChanged');
+    expect(rt.snapshot()).toMatchObject({ role: 'host', lastRoomId: front });
+    expect(rt.switchRoom({ kind: 'slot', index: 8 })).toBeNull();
+    expect(rt.switchRoom({ kind: 'step', delta: 1 })).toEqual({ roomId: back, name: '仓库', hasRecipients: true });
+    expect(rt.snapshot()).toMatchObject({ role: 'host', lastRoomId: back, navigation: { roomId: back, view: 'rooms' } });
+    expect(rt.quickText()?.key).toBe(back);
+    expect(rt.switchRoom({ kind: 'slot', index: 0 })?.roomId).toBe(front);
+    expect(rt.quickText()?.options.map((r) => r.id)).toEqual([a.id]);
+  } finally {
+    await rt.close();
     await rm(dir, { recursive: true, force: true });
   }
 });

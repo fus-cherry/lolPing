@@ -1,4 +1,5 @@
 import { BrowserWindow, ipcMain, screen } from 'electron';
+import { parseRoomShortcut, type RoomShortcut } from '../shared/cqz/roomKeys';
 import { TEXT_CH, type Point, type TextAnswer, type TextBoxText } from '../shared/ipc';
 import { placeInside } from './coords';
 import { IS_MAC, loadPage, pageUrl, preloadPath } from './paths';
@@ -31,7 +32,8 @@ export function closeTextWindow(): void {
 }
 
 /** `onSubmit` answers what the box typed: 'sent' closes it, anything else keeps it open with that hint. */
-export function registerTextWindow(onSubmit: (raw: string, at: Point, selected: Recipients) => TextAnswer): void {
+export function registerTextWindow(onSubmit: (raw: string, at: Point, selected: Recipients) => TextAnswer, onDraft?: (raw: string) => void,
+  onRoomSwitch?: (shortcut: RoomShortcut, draft: string) => void): void {
   submit = onSubmit;
   ipcMain.handle(TEXT_CH.submit, (event, raw: unknown, selection: unknown): TextAnswer => {
     if (win?.webContents !== event.sender || typeof raw !== 'string' || !submit) return 'unknown';
@@ -41,6 +43,14 @@ export function registerTextWindow(onSubmit: (raw: string, at: Point, selected: 
     const answer = submit(raw, at, selected);
     if (answer === 'sent') win.close();
     return answer;
+  });
+  ipcMain.on(TEXT_CH.draft, (event, raw: unknown) => {
+    if (win?.webContents === event.sender && typeof raw === 'string' && raw.length <= 2048) onDraft?.(raw);
+  });
+  ipcMain.on(TEXT_CH.switchRoom, (event, raw: unknown, draft: unknown) => {
+    if (!text?.allowRoomSwitch || win?.webContents !== event.sender || typeof draft !== 'string' || draft.length > 2048) return;
+    const shortcut = parseRoomShortcut(raw);
+    if (shortcut) onRoomSwitch?.(shortcut, draft);
   });
   ipcMain.on(TEXT_CH.cancel, (event) => {
     if (win?.webContents === event.sender) win.close();
@@ -57,7 +67,7 @@ export function openTextWindow(point: Point, strings: TextBoxText): void {
   }
   at = point;
   text = strings;
-  const height = strings.recipients ? CHOOSE_HEIGHT : HEIGHT;
+  const height = (strings.recipients ? CHOOSE_HEIGHT : HEIGHT) + (strings.scope ? 41 : 0);
   const spot = placeInside(point, { width: WIDTH, height }, screen.getDisplayNearestPoint(point).workArea);
   const w = new BrowserWindow({
     ...spot,

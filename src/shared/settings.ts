@@ -73,6 +73,8 @@ export interface Settings {
   allowInternet: boolean;
   /** A saved role starts without restoring previous invitations. */
   cqzRole: CqzRole | null;
+  /** CQZ2 on macOS only. Out-of-focus interception is explicit opt-in. */
+  cqzLegacyMacInput: boolean;
   rejoinRoom: boolean;
   /** Canonical code of the room to rejoin on launch. */
   lastRoomCode: string | null;
@@ -140,6 +142,7 @@ export const DEFAULT_SETTINGS: Settings = {
   incomingPingLimit: 5,
   allowInternet: true,
   cqzRole: null,
+  cqzLegacyMacInput: false,
   rejoinRoom: true,
   lastRoomCode: null,
   roomMuted: false,
@@ -414,6 +417,7 @@ export function normalizeSettings(raw: unknown, platform: Platform = 'win', iden
     incomingPingLimit: num(r.incomingPingLimit, 'incomingPingLimit'),
     allowInternet: bool(r.allowInternet, 'allowInternet'),
     cqzRole: r.cqzRole === 'host' || r.cqzRole === 'guest' ? r.cqzRole : null,
+    cqzLegacyMacInput: r.cqzLegacyMacInput === true,
     rejoinRoom: bool(r.rejoinRoom, 'rejoinRoom'),
     lastRoomCode: roomCode(r.lastRoomCode),
     roomMuted: bool(r.roomMuted, 'roomMuted'),

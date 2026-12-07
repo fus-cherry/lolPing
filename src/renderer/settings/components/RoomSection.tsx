@@ -251,7 +251,7 @@ function CqzCard({ state }: { state: CqzState }) {
 const textStyleLabel = (t: Strings, style: RoomTextStyle): string =>
   style === 'danmaku' ? t.roomTextStyleDanmaku : t.roomTextStyleSpot;
 
-export function RoomSection({ settings: s, update, lengthUnit }: { settings: Settings; update: Update; lengthUnit: string }) {
+export function RoomSection({ settings: s, update, lengthUnit, roomShortcuts }: { settings: Settings; update: Update; lengthUnit: string; roomShortcuts?: boolean }) {
   const t = useText();
   const room = useRoomState();
   const desk = useDesk(api.cqzDesk);
@@ -293,8 +293,14 @@ export function RoomSection({ settings: s, update, lengthUnit }: { settings: Set
           </label>
         </div>
       </SettingRow>
-      {desk && api.cqzDesk ? <Desk state={desk} api={api.cqzDesk} zh={resolveLang(s.language, navigator.language).startsWith('zh')} /> :
+      {desk && api.cqzDesk ? <Desk state={desk} api={api.cqzDesk} roomShortcuts={roomShortcuts} zh={resolveLang(s.language, navigator.language).startsWith('zh')} /> :
         cqz && (cqz.role !== null || room.phase === 'idle') ? <CqzCard state={cqz} /> : null}
+      {desk && api.platform === 'mac' && <SwitchRow icon={<Desktop24Regular />}
+        title={t.lang.startsWith('zh') ? '兼容旧版跨应用快捷键' : 'Use legacy cross-app shortcuts'}
+        description={t.lang.startsWith('zh')
+          ? '默认关闭，不拦截其他应用的按键。开启后需要辅助功能权限，旧手势可能占用已设按键。重启 CQZ 生效。'
+          : 'Off by default: other apps keep their keys. Legacy gestures need Accessibility and may intercept configured keys. Restart CQZ to apply.'}
+        checked={s.cqzLegacyMacInput} onChange={(v) => void update({ cqzLegacyMacInput: v })} />}
       {!desk && !cqz?.role ? (room.phase === 'idle' ? <JoinCard /> : <InRoom room={room} allowInternet={s.allowInternet} />) : null}
       <SwitchRow icon={<SpeakerMute24Regular />} title={t.roomMute} description={t.roomMuteDesc}
         checked={s.roomMuted} onChange={(v) => void update({ roomMuted: v })} />

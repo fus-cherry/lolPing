@@ -273,7 +273,7 @@ function SettingsPage({ settings: s, status, update }: { settings: Settings; sta
         {featureOn(s, 'rooms') ? (
           <>
             <div className="section" id="room">{t.navRoom}</div>
-            <RoomSection settings={s} update={update} lengthUnit={LENGTH_UNIT} />
+            <RoomSection settings={s} update={update} lengthUnit={LENGTH_UNIT} roomShortcuts={status.appLocalInput === true} />
           </>
         ) : null}
 

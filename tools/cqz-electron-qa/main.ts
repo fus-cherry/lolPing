@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
+import { TEXT_CH } from '../../src/shared/ipc';
+import { chooseRoomShortcut, parseRoomShortcut } from '../../src/shared/cqz/roomKeys';
 import { CqzDesk } from '../../src/main/cqz/desk';
 import { CqzGuest, CqzHost } from '../../src/main/cqz/service';
 import { createIdentity, isLanIPv4, openPeer, parseInvite } from '../../src/main/cqz/tls';
@@ -14,7 +16,7 @@ app.setPath('userData', temporary);
 app.setPath('sessionData', temporary);
 const desk = new CqzDesk(), host = new CqzHost(desk, () => 'QA 主端', true);
 const a = new CqzGuest(() => '前台 A', true), b = new CqzGuest(() => '前台 B', true), c = new CqzGuest(() => '仓库 C', true);
-let H: BrowserWindow | undefined, A: BrowserWindow | undefined;
+let H: BrowserWindow | undefined, A: BrowserWindow | undefined, T: BrowserWindow | undefined;
 const hv = () => ({ role:'host',network:'online',...desk.snapshot(),sends:host.snapshotDispatches(),prompts:host.prompts.values() });
 const av = () => ({ role:'guest',guest:a.snapshot() });
 const push = (w: BrowserWindow | undefined, state: unknown) => { if(w && !w.isDestroyed()) w.webContents.send('cqz-qa-state',state); };
@@ -87,6 +89,53 @@ const type = async (w: BrowserWindow, selector: string, value: string) => {
   console.log(`QA action: ${role(w)} / input ${selector}`);
 };
 const textAppears = async (w: BrowserWindow, str: string) => (await state(w)).includes(str);
+async function checkKeyboardChat(front: string, back: string) {
+  T = new BrowserWindow({ show: false, webPreferences: { offscreen: true, preload: join(__dirname, 'textPreload.cjs'),
+    sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  const w = T;
+  let drafted = '';
+  const moved: { room: string; draft: string }[] = [];
+  const sent: { text: string; list: string[] | 'all' }[] = [];
+  const options = desk.quickRoom(front)?.people.map((p) => ({ id: p.id, name: p.name })) ?? [];
+  assert.equal(options.length, 2);
+  ipcMain.handle(TEXT_CH.strings, (e) => e.sender === w.webContents ? {
+    placeholder: 'Test', hint: '', scope: '当前：前台', composeBeforePicking: true, allowRoomSwitch: true,
+    recipients: { options, label: '前台名单', all: '全选' }, draft: '键盘草稿',
+  } : null);
+  ipcMain.on(TEXT_CH.draft, (e, draft: string) => { if (e.sender === w.webContents) drafted = draft; });
+  ipcMain.on(TEXT_CH.switchRoom, (e, raw: unknown, draft: string) => {
+    if (e.sender !== w.webContents) return;
+    const shortcut = parseRoomShortcut(raw);
+    const target = shortcut && chooseRoomShortcut(desk.roomChoices(), front, shortcut);
+    if (target) moved.push({ room: target.id, draft });
+  });
+  ipcMain.handle(TEXT_CH.submit, (e, text: string, list: string[] | 'all') => {
+    if (e.sender !== w.webContents) return 'recipientChanged';
+    sent.push({ text, list });
+    return 'sent';
+  });
+  await w.loadFile(join(__dirname, 'text.html'));
+  await wait(() => renderer<boolean>(w, 'wait for chat scope', "document.querySelector('#scope')?.textContent === '当前：前台'"),
+    'chat scope was not shown');
+  const key = (key: string, options: Record<string, unknown> = {}) =>
+    renderer<boolean>(w, 'chat key ' + key, `document.activeElement.dispatchEvent(new KeyboardEvent('keydown',
+      ${JSON.stringify({ key, bubbles: true, cancelable: true, ...options })}))`);
+  await renderer(w, 'focus message', "document.querySelector('#message').focus()");
+  await type(w, '#message', '键盘选择后发送');
+  await wait(() => drafted === '键盘选择后发送', 'draft did not reach test IPC');
+  await key('2', { code: 'Digit2', metaKey: true, isComposing: true });
+  await key('2', { code: 'Digit2', metaKey: true });
+  await wait(() => moved.length === 1, 'keyboard room switch missing');
+  assert.deepEqual(moved, [{ room: back, draft: '键盘选择后发送' }]);
+  assert.equal(sent.length, 0);
+  await key('Tab'); await key('ArrowDown'); await key(' ', { code: 'Space' }); await key('Enter');
+  assert.equal(sent.length, 0);
+  await key('Enter', { isComposing: true }); await key('Enter');
+  await wait(() => sent.length === 1, 'send after keyboard target selection');
+  assert.deepEqual(sent, [{ text: '键盘选择后发送', list: [options[1].id] }]);
+  console.log('PASS offscreen Electron keyboard: visible room, slot change with draft, no IME send, Tab/arrows/Space and one exact recipient.');
+}
+
 async function check() {
   await app.whenReady(); app.dock?.hide();
   // CI may have only loopback. A workstation test prefers its actual private interface.
@@ -159,6 +208,7 @@ async function check() {
   await click(H,'选择收件人'); await click(H,'全选当前名单'); await click(H,'发送');
   await wait(()=>[a,b].every(g=>g.snapshot().history.some(x=>x.text==='前台未发送的内容')),'group receipt on A and B');
   assert.ok(!c.snapshot().history.some(x=>x.text==='前台未发送的内容'));
+  await checkKeyboardChat(front.id, back.id);
   const wrong=await createIdentity();
   const invite=parseInvite(warehouse, true)!;
   await new Promise<void>((resolve,reject)=>{
@@ -188,5 +238,5 @@ async function finish(code:number){
   if(finishing)return; finishing=true;clearTimeout(watchdog);
   for(const g of [a,b,c])g.leave();
   try{await host.close()}catch{}
-  H?.destroy(); A?.destroy(); app.exit(code);
+  H?.destroy(); A?.destroy(); T?.destroy(); app.exit(code);
 }

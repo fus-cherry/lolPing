@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CqzDeskApi, CqzDeskReply, CqzDeskState, CqzPromptKind, CqzPrompt, DeskAudience, DeskInbox, DeskSelection } from '../../../shared/cqz/desk';
+import { switchableRooms } from '../../../shared/cqz/roomKeys';
+import { composingKey, firstRecipient, navigateRecipients } from '../../cqzInput';
 import './desk.css';
 
 type Host = Extract<CqzDeskState, { role: 'host' }>;
@@ -38,7 +40,7 @@ const errors = (say: Say, err: string): string => ({
   roomPaused: say('该房间暂不接收新成员', 'This room is not accepting new members'),
 }[err] ?? say('操作未完成，请检查连接或重试', 'The action could not complete. Try again.'));
 
-export function Desk({ state, api, zh }: { state: CqzDeskState; api: CqzDeskApi; zh: boolean }) {
+export function Desk({ state, api, zh, roomShortcuts = false }: { state: CqzDeskState; api: CqzDeskApi; zh: boolean; roomShortcuts?: boolean }) {
   const say: Say = (cn, en) => zh ? cn : en;
   const [result, setResult] = useState<{ bad: boolean; text: string } | null>(null);
   const busyRef = useRef(false);
@@ -64,11 +66,11 @@ export function Desk({ state, api, zh }: { state: CqzDeskState; api: CqzDeskApi;
   };
   return <section className="cqzDesk" aria-label={say('CQZ V2 房间工作台', 'CQZ V2 rooms')}>
     {result && <p role={result.bad ? 'alert' : 'status'} className={result.bad ? 'cqzWarning' : ''}>{result.text}</p>}
-    {state.role === 'host' ? <HostDesk state={state} say={say} busy={busy} cmd={cmd} api={api} /> : <GuestDesk state={state.guest} navigation={state.navigation} say={say} busy={busy} cmd={cmd} />}
+    {state.role === 'host' ? <HostDesk state={state} say={say} busy={busy} cmd={cmd} api={api} roomShortcuts={roomShortcuts} /> : <GuestDesk state={state.guest} navigation={state.navigation} say={say} busy={busy} cmd={cmd} />}
   </section>;
 }
 
-function HostDesk({ state, say, cmd, busy, api }: { state: Host; say: Say; cmd: Command; busy: boolean; api: CqzDeskApi }) {
+function HostDesk({ state, say, cmd, busy, api, roomShortcuts }: { state: Host; say: Say; cmd: Command; busy: boolean; api: CqzDeskApi; roomShortcuts: boolean }) {
   const [view, setView] = useState<'rooms' | 'inbox'>('rooms');
   const [selectedRoom, setRoom] = useState('');
   const previousRoom = useRef('');
@@ -92,10 +94,20 @@ function HostDesk({ state, say, cmd, busy, api }: { state: Host; say: Say; cmd: 
   const [prefer, setPrefer] = useState(false);
   const restoreFocus = useRef<HTMLElement | null>(null);
   const queryRef = useRef<HTMLInputElement>(null);
+  const roomListRef = useRef<HTMLElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const recipientRef = useRef<HTMLFieldSetElement>(null);
+  const requestedPicker = useRef('');
+  const roomSlots = useMemo(() => new Map(switchableRooms(state.rooms).slice(0, 9).map((r, i) => [r.id, i + 1])), [state.rooms]);
   const room = state.rooms.find((r) => r.id === selectedRoom);
   const roomId = room?.id ?? '';
   const draft = drafts[roomId] ?? newDraft();
+  useEffect(() => {
+    if (requestedPicker.current === roomId && draft.ticket) {
+      requestedPicker.current = '';
+      if (recipientRef.current) firstRecipient(recipientRef.current)?.focus();
+    }
+  }, [roomId, draft.ticket]);
   const members = state.members.filter((m) => m.roomId === roomId);
   const failedSends = state.sends.filter((send) => Object.values(send.recipients).includes('unconfirmed'));
   const memberSearch = memberQuery.trim().toLowerCase();
@@ -161,6 +173,7 @@ function HostDesk({ state, say, cmd, busy, api }: { state: Host; say: Say; cmd: 
     });
   };
   const changeRoom = (id: string) => {
+    if (roomId !== id) requestedPicker.current = '';
     if (draft.ticket && roomId !== id) {
       void cmd('forgetDraft', { draftId: draft.ticket.id });
       setDraft((d) => ({ ...d, ticket: undefined, selected: [] }));
@@ -169,12 +182,12 @@ function HostDesk({ state, say, cmd, busy, api }: { state: Host; say: Say; cmd: 
     setRoom(id); setView('rooms'); setNameMode(null); setInviteView(null); setMemberFilter('all'); setMemberQuery('');
   };
   const toggleRoom = (id: string) => setBulk((before) => before.includes(id) ? before.filter((x) => x !== id) : [...before, id]);
-  const prepare = async () => {
+  const prepare = async (onlyPick = false) => {
     const r = await cmd('begin', { roomId });
-    if (!r.draft) return;
+    if (!r.draft) { if (requestedPicker.current === roomId) requestedPicker.current = ''; return; }
     const ticket = r.draft;
     const visible = members.filter((m) => m.phase === 'online');
-    if (visible.length === 1 && ticket.audience.options.length === 1 && visible[0].id === ticket.audience.options[0].id &&
+    if (!onlyPick && visible.length === 1 && ticket.audience.options.length === 1 && visible[0].id === ticket.audience.options[0].id &&
       visible[0].session === ticket.audience.options[0].session) {
       const original = draft.text;
       const sent = await cmd('dispatch', { roomId, draftId: ticket.id, text: original, selection: [] });
@@ -195,8 +208,10 @@ function HostDesk({ state, say, cmd, busy, api }: { state: Host; say: Say; cmd: 
   };
 
   return <div onKeyDown={(e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-      e.preventDefault(); queryRef.current?.focus();
+    if (e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.code === 'KeyK') {
+      e.preventDefault();
+      if (!e.repeat) { queryRef.current?.focus(); queryRef.current?.select(); }
     }
   }}>
     <header className="cqzHead"><div><strong>{say('CQZ 主端', 'CQZ Host')} · V2</strong>
@@ -205,6 +220,10 @@ function HostDesk({ state, say, cmd, busy, api }: { state: Host; say: Say; cmd: 
         state.network === 'starting' ? say('正在启动局域网', 'Starting LAN') : state.network === 'disabled' ? say('房间功能已关闭', 'Rooms are disabled') : say('局域网或身份存储不可用', 'LAN or identity storage unavailable')}</p></div>
       <button className="cqzPrimary" type="button" onClick={() => { setName(''); setTemplate(''); setNameMode('create'); }}>{say('＋ 新建房间', '+ New room')}</button>
     </header>
+    <div className="cqzCurrent" role="status">
+      <b>{say('当前房间：', 'Current room: ')}{room?.name ?? say('未选择', 'None')}</b>
+      {roomShortcuts && <small>⌘1–9 {say('直达', 'jump')} · ⌥⌘← / → {say('切换', 'switch')}</small>}
+    </div>
     {state.network === 'unavailable' && <button type="button" disabled={busy} onClick={() => void cmd('retryNetwork')}>{say('重试网络', 'Retry LAN')}</button>}
     <div className="cqzTabs"><button type="button" aria-pressed={view === 'rooms'} onClick={returnFromInbox}>{say('房间概览', 'Rooms')}</button>
       <button type="button" aria-pressed={view === 'inbox'} onClick={openInbox}>{say('收件台', 'Inbox')} · {state.inbox.filter(pending).length + pendingPrompts.length + failedSends.length}</button>
@@ -235,7 +254,26 @@ function HostDesk({ state, say, cmd, busy, api }: { state: Host; say: Say; cmd: 
       <button type="button" onClick={() => setNameMode(null)}>{say('取消', 'Cancel')}</button>
     </form>}
     <div className="cqzColumns">
-      <nav aria-label={say('房间列表', 'Room list')}>
+      <nav ref={roomListRef} aria-label={say('房间列表', 'Room list')} onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing || e.keyCode === 229 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+        const choices = [...(roomListRef.current?.querySelectorAll<HTMLButtonElement>('button[data-room-choice]') ?? [])];
+        const atSearch = e.target === queryRef.current;
+        const index = choices.indexOf(e.target as HTMLButtonElement);
+        if (!atSearch && index < 0) return;
+        if (atSearch && e.key === 'Enter' && !e.repeat && choices.length === 1) {
+          e.preventDefault();
+          choices[0].click();
+        } else if (e.key === 'ArrowDown' && choices[index + 1]) {
+          e.preventDefault();
+          choices[index + 1].focus();
+        } else if (e.key === 'ArrowUp' && index >= 0) {
+          e.preventDefault();
+          (choices[index - 1] ?? queryRef.current)?.focus();
+        } else if (e.key === 'Escape') {
+          if (atSearch && search) { e.preventDefault(); setSearch(''); }
+          else if (!atSearch) { e.preventDefault(); queryRef.current?.focus(); }
+        }
+      }}>
         <input ref={queryRef} type="search" aria-label={say('搜索房间或成员', 'Search rooms or guests')} placeholder={say('搜索房间或成员', 'Search rooms or guests')}
           value={search} onChange={(e) => setSearch(e.target.value)} />
         <select aria-label={say('房间状态', 'Room status')} value={roomStatusFilter} onChange={(e) => setRoomStatusFilter(e.target.value)}>
@@ -249,8 +287,8 @@ function HostDesk({ state, say, cmd, busy, api }: { state: Host; say: Say; cmd: 
           const items = state.inbox.filter((e) => e.roomId === r.id);
           return <div className="cqzRoom" key={r.id}>
             <input type="checkbox" aria-label={say(`批量选择 ${r.name}`, `Select ${r.name} for bulk actions`)} checked={bulk.includes(r.id)} onChange={() => toggleRoom(r.id)} />
-            <button type="button" aria-current={roomId === r.id ? 'page' : undefined} onClick={() => changeRoom(r.id)}>
-              <b>{r.pinned ? '★ ' : ''}{r.name}</b>
+            <button type="button" data-room-choice={r.id} aria-current={roomId === r.id ? 'page' : undefined} onClick={() => changeRoom(r.id)}>
+              <b>{r.pinned ? '★ ' : ''}{r.name}</b>{roomShortcuts && roomSlots.has(r.id) && <kbd>⌘{roomSlots.get(r.id)}</kbd>}
               <small>{phaseLabel(say, r.phase)} · {state.members.filter((m) => m.roomId === r.id && m.phase === 'online').length} {say('在线', 'online')}</small>
               <small>{say('未读', 'Unread')} {items.filter((e) => e.kind === 'message' && e.unread).length} · {say('待办', 'Tasks')} {items.filter(pending).length + pendingPrompts.filter((p) => p.roomId === r.id).length}{(state.signalSummary?.[r.id] ?? 0) > 0 ? ' · ' + say('新标记 ', 'Signals ') + state.signalSummary?.[r.id] : ''}</small>
             </button>
@@ -397,9 +435,30 @@ function HostDesk({ state, say, cmd, busy, api }: { state: Host; say: Say; cmd: 
           </p>)}</div>
           {writable && <form onSubmit={(event) => { event.preventDefault(); void (draft.ticket ? dispatch() : prepare()); }} className="cqzComposer">
             <label>{say('草稿 · ', 'Draft · ')}{room.name}
-              <textarea ref={composerRef} value={draft.text} onChange={(e) => setDraft((d) => ({ ...d, text: e.target.value }))} maxLength={650} />
+              <textarea ref={composerRef} value={draft.text} onChange={(e) => setDraft((d) => ({ ...d, text: e.target.value }))} maxLength={650}
+                onKeyDown={(e) => {
+                  if (composingKey(e.nativeEvent) || e.repeat) return;
+                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+                    e.preventDefault();
+                    if (!busy && draft.text.trim() && online.length) {
+                      if (draft.ticket) {
+                        if (draft.ticket.audience.options.length === 1 || draft.selected.length) void dispatch();
+                        else if (recipientRef.current) firstRecipient(recipientRef.current)?.focus();
+                      } else { requestedPicker.current = roomId; void prepare(); }
+                    }
+                  } else if (e.key === 'Tab' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && !busy && online.length > 1) {
+                    if (draft.ticket && recipientRef.current) {
+                      e.preventDefault(); firstRecipient(recipientRef.current)?.focus();
+                    } else if (!draft.ticket) {
+                      e.preventDefault(); requestedPicker.current = roomId; void prepare(true);
+                    }
+                  }
+                }} />
+              {online.length > 1 && <small>{say('Tab 选人 · ↑↓ 移动 · 空格勾选 · 回车继续写', 'Tab picks · ↑↓ moves · Space checks · Enter returns')}</small> }
             </label>
-            {draft.ticket && <fieldset><legend>{say('发送给', 'To')} · {room.name}</legend>
+            {draft.ticket && <fieldset ref={recipientRef} onKeyDown={(e) => {
+              navigateRecipients(e.nativeEvent, e.currentTarget, () => composerRef.current?.focus());
+            }}><legend>{say('发送给', 'To')} · {room.name}</legend>
               {draft.ticket.audience.options.map((target) => <label key={target.id}>
                 <input type="checkbox" checked={draft.ticket!.audience.options.length === 1 || draft.selected === 'all' || draft.selected.includes(target.id)}
                   disabled={draft.ticket!.audience.options.length === 1}

@@ -3,6 +3,9 @@
 .cqzHead, .cqzTabs, .cqzInline { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
 .cqzHead { justify-content: space-between; margin-bottom: 8px; }
 .cqzHead strong { font-size: 18px; }
+.cqzCurrent { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 5px 8px; margin-bottom: 6px; border: 1px solid var(--colorNeutralStroke2); border-radius: 6px; gap: 4px; overflow-wrap: anywhere; }
+.cqzRoom kbd { margin-left: 4px; font-size: 11px; }
+.cqzDesk :is(button, input, textarea):focus-visible { outline: 2px solid var(--colorBrandStroke1); outline-offset: 2px; }
 .cqzTabs { margin-bottom: 7px; }
 .cqzDesk button { padding: 5px 8px; border: 1px solid var(--colorNeutralStroke2); border-radius: 6px; background: var(--colorNeutralBackground2); color: var(--colorNeutralForeground1); font: inherit; }
 .cqzDesk .cqzPrimary, .cqzDesk button[aria-pressed="true"], .cqzDesk button[aria-current] { background: var(--colorBrandBackground); color: var(--colorNeutralForegroundOnBrand); }

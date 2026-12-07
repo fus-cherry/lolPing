@@ -522,6 +522,8 @@ export class CqzGuest extends EventEmitter {
     if (this.socket && this.view.phase === 'online') sendFrame(this.socket, { type: 'assets', hashes: this.hashes });
   }
 
+  connectedRoomId(): string | null { return this.view.phase === 'online' ? this.inRoom?.invite.roomId ?? null : null; }
+
   assetPeer(peer: string): TLSSocket | undefined {
     return peer === 'cqz2:host' && this.view.phase === 'online' && !this.socket?.destroyed ? this.socket : undefined;
   }

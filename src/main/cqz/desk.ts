@@ -276,6 +276,16 @@ export class CqzDesk extends EventEmitter {
     return { roomId, roomEpoch: room.epoch, options };
   }
 
+  /** Fast path for opening a composer: never sorts or copies the chat history. */
+  roomChoices(): DeskRoom[] { return [...this.rooms.values()].map((room) => ({ ...room })); }
+
+  quickRoom(roomId: string): { name: string; audience: DeskAudience; people: DeskMember[] } | null {
+    const room = this.rooms.get(roomId);
+    if (!room || !this.deliverable(room)) return null;
+    const people = [...this.members.values()].filter((m) => m.roomId === roomId && m.phase === 'online').map((m) => ({ ...m }));
+    return { name: room.name, people, audience: { roomId, roomEpoch: room.epoch, options: people.map(({ id, session }) => ({ id, session })) } };
+  }
+
   target(audience: DeskAudience, selection: DeskSelection): DeskResult<DeskMember[]> {
     const room = this.rooms.get(audience.roomId);
     if (!room || !this.deliverable(room) || audience.roomEpoch !== room.epoch) return bad('stale');

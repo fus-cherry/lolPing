@@ -1,7 +1,10 @@
-import type { CqzReceivedSignal } from '../shared/cqz/signals';
-import { CqzRuntime } from './cqz/runtime';
+import type { CqzReceivedSignal, CqzSignal, CqzSpot } from '../shared/cqz/signals';
+import { cqzLocalAction } from '../shared/cqz/localKeys';
+import { switchableRooms, type RoomShortcut } from '../shared/cqz/roomKeys';
+import { CqzRuntime, type CqzQuickText } from './cqz/runtime';
 import {
   app, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, safeStorage, screen, shell, systemPreferences,
+  type MenuItemConstructorOptions,
 } from 'electron';
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes, randomInt } from 'node:crypto';
@@ -13,7 +16,7 @@ import { resolveLang, strings, type Strings } from '../shared/i18n';
 import {
   SETTINGS_CH, type About, type AppStatus, type PanelAction, type PanelState, type TeammateHistoryOp,
 } from '../shared/ipc';
-import { announcedEmoteHashes } from '../shared/emotes';
+import { announcedEmoteHashes, emoteName } from '../shared/emotes';
 import { featureOn, liveKeys, roomFeaturesOff } from '../shared/features';
 import { hotkeyLabel } from '../shared/keys';
 import { LOGO_TEXTURE } from '../shared/pings';
@@ -260,6 +263,8 @@ function start(): void {
     ? process.env.CQZ_V2_ROLE : undefined;
   const deskRole = CQZ_BUILD_PROTOCOL === 2 ? CQZ_BUILD_ROLE : devDeskRole;
   const cqzDesk = deskRole ? new CqzRuntime(deskRole, join(settingsDir(), 'cqz-desk-v2', deskRole), () => settings.displayName) : null;
+  // Changing compatibility mode takes effect on relaunch, never with two detectors live.
+  const appLocalInput = IS_MAC && !!cqzDesk && !settings.cqzLegacyMacInput;
   const allowDeskSender = (event: { sender: Electron.WebContents; senderFrame: Electron.WebFrameMain | null }) =>
     !!event.senderFrame && event.senderFrame === event.sender.mainFrame && event.sender === settingsWindow()?.webContents;
   ipcMain.handle(SETTINGS_CH.cqzDeskState, (event) => allowDeskSender(event) ? cqzDesk?.snapshot() ?? null : null);
@@ -272,6 +277,7 @@ function start(): void {
   // The language setting, or the system display language when it's 'auto'.
   const text = (): Strings => strings(resolveLang(settings.language, app.getLocale()), PLATFORM);
   let enabled = settings.enabledOnStart;
+  let refreshCqzTray: (() => void) | undefined;
   let quitting = false; // read by pushStatus: once true, the tray and overlays are gone
   let capturing = false; // the settings page is listening for a key, so the helper must stay suspended
   let textOpen = false;
@@ -364,6 +370,9 @@ function start(): void {
   const room = new RoomManager({ ...roomDeps, transports: [cqzPool.createChannel(), relay] });
   let cqz: LanPairings | null = null;
   let cqzAudience: LanAudience | null = null;
+  let quickCompose: CqzQuickText | null = null;
+  const quickDrafts = new Map<string, string>();
+  let reopenQuickRoom: string | undefined;
   // Custom emote stills travel both ways: this side asks for friends' hashes and answers wants for our own.
   const transfer = new EmoteTransfer({
     now: Date.now,
@@ -424,7 +433,7 @@ function start(): void {
     accessTimer = null;
   };
   const waitForAccess = (): void => {
-    if (accessTimer) return;
+    if (appLocalInput || accessTimer) return;
     accessTimer = setInterval(() => {
       if (!trusted()) return;
       stopWaitingForAccess();
@@ -435,6 +444,7 @@ function start(): void {
     pushStatus();
   };
   const startHelper = (): void => {
+    if (appLocalInput) return;
     staleAccess = false;
     if (trusted()) bridge.retry();
     else waitForAccess();
@@ -444,11 +454,12 @@ function start(): void {
   const status = (): AppStatus => {
     const helper = helperStatus();
     return {
-      enabled, helper, staleAccess, portable: IS_PORTABLE || undefined,
+      enabled, helper, staleAccess, appLocalInput, portable: IS_PORTABLE || undefined,
       ...(IS_LINUX && helper === 'noAccess' && helperErrorCode === 'needsSetup' && setupCommand ? { linuxSetup: { command: setupCommand } } : {}),
     };
   };
   const trayMode = (): TrayMode => {
+    if (appLocalInput) return enabled ? 'on' : 'off';
     const h = helperStatus();
     if (h === 'failed' || h === 'noAccess') return h;
     return enabled ? 'on' : 'off';
@@ -742,6 +753,7 @@ function start(): void {
   function setEnabled(on: boolean): void {
     if (on === enabled) return;
     enabled = on;
+    refreshCqzTray?.();
     sendConfig(); // also refreshes the config re-sent after restarts
     if (!on) {
       overlays.dropKeptPings();
@@ -780,7 +792,30 @@ function start(): void {
     postLine(lineDeps, { kind: 'alive', owner: 'self', tag: ownTag(), ...spot, text: text().aliveLine(who.name) });
     if (shared) active.sendAlive(peer, shared);
   };
+  const saveQuickDraft = (raw: string): void => {
+    if (!quickCompose) return;
+    if (quickDrafts.size >= 128 && !quickDrafts.has(quickCompose.key)) {
+      const first = quickDrafts.keys().next().value;
+      if (first) quickDrafts.delete(first);
+    }
+    if (raw) quickDrafts.set(quickCompose.key, raw);
+    else quickDrafts.delete(quickCompose.key);
+  };
+  const switchCqzByKey = (shortcut: RoomShortcut, from?: string) => {
+    if (!featureOn(settings, 'rooms')) return null;
+    const destination = cqzDesk?.switchRoom(shortcut, from);
+    if (!destination) return null;
+    const zh = resolveLang(settings.language, app.getLocale()).startsWith('zh');
+    overlays.toast(zh ? '当前房间' : 'Current room', destination.name);
+    return destination;
+  };
   registerTextWindow((raw, at, selected) => {
+    if (cqzDesk) {
+      if (!enabled || !featureOn(settings, 'roomText') || !quickCompose) return 'recipientChanged';
+      const result = quickCompose.submit(raw, selected);
+      if (result === 'sent') quickDrafts.delete(quickCompose.key);
+      return result;
+    }
     const input = parseTextInput(raw);
     if (cqz && input.kind === 'text') {
       if (!enabled || !cqzAudience || !featureOn(settings, 'roomText')) return 'recipientChanged';
@@ -819,19 +854,56 @@ function start(): void {
       default:
         return 'sent'; // nothing usable was typed: just close
     }
+  }, saveQuickDraft, (shortcut, draft) => {
+    if (!quickCompose || !appLocalInput || cqzDesk?.role !== 'host' || reopenQuickRoom || capturing) return;
+    const from = quickCompose.key;
+    const destination = switchCqzByKey(shortcut, from);
+    if (!destination || destination.roomId === from) return;
+    saveQuickDraft(draft);
+    quickCompose = null; // Reject a delayed submit from the closing window without retargeting its text.
+    if (destination.hasRecipients) reopenQuickRoom = destination.roomId;
+    closeTextWindow();
   });
   onTextWindowGone(() => {
     textOpen = false;
     cqzAudience = null;
+    quickCompose = null;
     syncSuspended();
+    const next = reopenQuickRoom;
+    reopenQuickRoom = undefined;
+    if (next && !quitting) queueMicrotask(() => openCqzText(next));
   });
-  const openText = (): void => {
-    if (cqzDesk) {
-      if (!enabled || !featureOn(settings, 'roomText') || !cqzDesk.quickComposeAvailable()) return;
-      cqzDesk.navigate('rooms', undefined, true);
-      openSettingsWindow('room');
-      return;
+  const openCqzText = (roomId?: string): void => {
+    if (!cqzDesk || !enabled || !featureOn(settings, 'roomText') || textOpen || capturing) return;
+    const compose = cqzDesk.quickText(roomId);
+    if (!compose) { overlays.toast(text().cqzNoPeers, ''); return; }
+    const t = text();
+    const zh = resolveLang(settings.language, app.getLocale()).startsWith('zh');
+    const direct = compose.options.length === 1 ? compose.options[0] : undefined;
+    quickCompose = compose;
+    textOpen = true;
+    syncSuspended();
+    try {
+      openTextWindow(screen.getCursorScreenPoint(), {
+        placeholder: t.cqzChat, composeBeforePicking: true, draft: quickDrafts.get(compose.key) ?? '',
+        allowRoomSwitch: appLocalInput && cqzDesk.role === 'host',
+        keyboardHint: direct ? (zh ? '回车发送 · Esc 关闭' : 'Enter sends · Esc closes')
+          : (zh ? 'Tab 选人 · ↑↓ 移动 · 空格勾选 · 回车返回输入框' : 'Tab picks recipients · ↑↓ moves · Space checks · Enter returns to message'),
+        scope: compose.roomName + (direct ? ' → ' + direct.name : ''),
+        hint: '',
+        unknown: t.textBoxUnknown, votesOff: t.textBoxVotesOff, recipientChanged: t.cqzChanged,
+        choosePrompt: zh ? '请只选一位客端，或在收件台打开具体请求。' : 'Pick one guest or open the specific request in Inbox.',
+        ...(direct ? {} : { recipients: { options: compose.options, label: compose.roomName + ' · ' + t.cqzPick, all: t.cqzAll } }),
+      });
+    } catch (err) {
+      console.warn('[cqz-text]', err);
+      quickCompose = null;
+      textOpen = false;
+      syncSuspended();
     }
+  };
+  const openText = (): void => {
+    if (cqzDesk) { openCqzText(); return; }
     if (!live.text || textOpen || capturing) return;
     const audience = cqz?.audience() ?? null;
     if (audience?.kind === 'offline') {
@@ -1376,6 +1448,7 @@ function start(): void {
   });
 
   registerSettingsIpc({
+    appLocalInput,
     store,
     library,
     getStatus: status,
@@ -1418,7 +1491,7 @@ function start(): void {
       return result;
     },
     openAccessibility: () => {
-      if (!IS_MAC) return;
+      if (!IS_MAC || appLocalInput) return;
       systemPreferences.isTrustedAccessibilityClient(true); // adds lolPing to the list and shows the system prompt
       void shell.openExternal(ACCESSIBILITY_PANE);
       if (!trusted()) waitForAccess();
@@ -1505,7 +1578,23 @@ function start(): void {
   });
 
   sendConfig();
-  if (trusted()) bridge.start();
+  if (appLocalInput) app.on('browser-window-created', (_event, win) => {
+    win.webContents.on('before-input-event', (event, input) => {
+      if (win !== settingsWindow()) return; // does not observe keyboard input to other apps
+      const action = cqzLocalAction(input, { text: settings.textHotkey, toggle: settings.toggleHotkey, panel: settings.panelKey }, {
+        focused: win.isFocused(), capturing,
+        canSwitchRoom: cqzDesk?.role === 'host' && featureOn(settings, 'rooms'),
+        canChat: enabled && featureOn(settings, 'roomText') && cqzDesk?.quickComposeAvailable() === true,
+      });
+      if (!action) return;
+      event.preventDefault();
+      if (typeof action === 'object') switchCqzByKey(action);
+      else if (action === 'chat') openCqzText();
+      else if (action === 'toggle') setEnabled(!enabled);
+      else { cqzDesk?.navigate('rooms'); openSettingsWindow('room'); }
+    });
+  });
+  else if (trusted()) bridge.start();
   else waitForAccess();
   pushStatus();
   syncRoomFlags();
@@ -1515,15 +1604,48 @@ function start(): void {
   if (cqzDesk) {
     const seenDeskAlerts = new Set<string>();
     let lastDeskAlert = 0;
+    let lastQuickMenu = '';
     const openDesk = (view: 'rooms' | 'inbox', roomId?: string, detail?: { create?: boolean; eventId?: string }) => {
       cqzDesk.navigate(view, roomId, false, detail); openSettingsWindow('room');
+    };
+    const signalItems = (zh: boolean, send: (signal: CqzSignal) => boolean): MenuItemConstructorOptions[] => {
+      const use = (make: (spot: CqzSpot) => CqzSignal) => () => {
+        const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+        const a = display.workArea;
+        const { shared } = ownSpot({ x: a.x + a.width * .5, y: a.y + a.height * .5 });
+        if (!enabled || !featureOn(settings, 'rooms') || !shared || !send(make(shared)))
+          overlays.toast(zh ? '信号未发送' : 'Signal not sent', zh ? '房间或连接已变化，请重新选择。' : 'The room or connection changed. Choose again.');
+      };
+      const kinds = [...new Set([settings.clickPingId, ...settings.wheel])];
+      const menu: MenuItemConstructorOptions[] = kinds.map((id) => ({
+        label: text().pingNames[id], click: use((spot) => ({ kind: 'ping', id, ...spot })),
+      }));
+      if (featureOn(settings, 'emotes')) {
+        const refs = [...new Set([settings.clickEmoteId, ...settings.emoteWheel])];
+        menu.push({ label: zh ? '表情' : 'Emotes', submenu: refs.map((ref) => ({
+          label: emoteName(ref, text().lang, settings.customEmotes), click: use((spot) => {
+            const custom = settings.customEmotes.find((c) => c.id === ref);
+            return { kind: 'emote', ref, fx: custom?.fx, sound: custom?.leagueSound, ...spot };
+          }),
+        })) });
+      }
+      return menu;
     };
     const refreshDeskTray = (): void => {
       const desk = cqzDesk.snapshot();
       const zh = resolveLang(settings.language, app.getLocale()).startsWith('zh');
       const open = openDesk;
+      const signalConfig = [settings.clickPingId, settings.wheel, featureOn(settings, 'emotes'),
+        settings.clickEmoteId, settings.emoteWheel, settings.customEmotes.map((c) => [c.id, emoteName(c.id, text().lang, settings.customEmotes)])];
       if (desk.role === 'guest') {
-        tray.setDesk(zh ? 'CQZ 客端' : 'CQZ Guest', desk.guest.phase, [
+        if (IS_MAC) tray.setRoomIndicator(featureOn(settings, 'rooms') && desk.guest.phase === 'online' ? [...desk.guest.roomName].slice(0, 14).join('') : '');
+        const menuSignature = JSON.stringify([zh, desk.guest.phase, desk.guest.roomName, enabled, featureOn(settings, 'roomText'), signalConfig]);
+        if (menuSignature === lastQuickMenu) return;
+        lastQuickMenu = menuSignature;
+        const send = cqzDesk.quickGuestSignal();
+        tray.setDesk(zh ? 'CQZ 客端' : 'CQZ Guest', menuSignature, [
+          { label: zh ? '快速聊天…' : 'Quick chat…', enabled: desk.guest.phase === 'online' && enabled && featureOn(settings, 'roomText'), click: () => openCqzText() },
+          ...(send ? [{ label: zh ? '发信号给主端' : 'Send signal to host', enabled, submenu: signalItems(zh, send) }] : []),
           { label: zh ? '加入房间 / 会话' : 'Join room / conversation', click: () => open('rooms') },
         ]);
         return;
@@ -1558,7 +1680,48 @@ function start(): void {
       ].sort((a, b) => b.time - a.time).slice(0, 3).map((r) => ({
         ...r, label: (desk.rooms.find((i) => i.id === r.roomId)?.name ?? 'CQZ') + ' · ' + r.kind,
       }));
-      tray.setDesk(zh ? 'CQZ 主端' : 'CQZ Host', JSON.stringify([count, desk.focusMode, rooms.map((r) => [r.id, r.name]), recent.map((r) => [r.id, r.label])]), [
+      const liveRooms = switchableRooms(desk.rooms);
+      const onlineByRoom = new Map(liveRooms.map((r) => [r.id, desk.members.filter((m) => m.roomId === r.id && m.phase === 'online')]));
+      const unreadByRoom = new Map<string, number>();
+      for (const event of desk.inbox) if (event.kind === 'message' && event.unread)
+        unreadByRoom.set(event.roomId, (unreadByRoom.get(event.roomId) ?? 0) + 1);
+      const current = liveRooms.find((r) => r.id === desk.lastRoomId);
+      if (IS_MAC) {
+        const letters = [...(current?.name ?? '')];
+        tray.setRoomIndicator(featureOn(settings, 'rooms') ? letters.slice(0, 14).join('') + (letters.length > 14 ? '…' : '') : '');
+      }
+      const menuSignature = JSON.stringify([zh, count, enabled, featureOn(settings, 'roomText'), desk.focusMode, desk.lastRoomId, signalConfig,
+        recent.map((r) => [r.id, r.label]), rooms.map((r) => [r.id, r.name, r.phase]), liveRooms.map((r) => [r.id, r.epoch, r.name, unreadByRoom.get(r.id) ?? 0,
+          onlineByRoom.get(r.id)?.map((m) => [m.id, m.session, m.name])])]);
+      if (menuSignature === lastQuickMenu) return;
+      lastQuickMenu = menuSignature;
+      const roomCommands = liveRooms.map((r, index): MenuItemConstructorOptions => {
+        const online = onlineByRoom.get(r.id) ?? [];
+        const mark = (member: typeof online[number]) => signalItems(zh,
+          (signal) => cqzDesk.quickSignal(r.id, member, signal, r.epoch));
+        const unread = unreadByRoom.get(r.id) ?? 0;
+        return { label: (desk.lastRoomId === r.id ? '✓ ' : '') + (appLocalInput && index < 9 ? '⌘' + (index + 1) + '  ' : '') + r.name + ' · ' + online.length +
+          (unread ? (zh ? ' 在线 · 未读 ' : ' online · Unread ') + unread : zh ? ' 在线' : ' online'),
+          submenu: [
+            { label: zh ? '设为当前房间（不打开窗口）' : 'Make active without opening', click: () => void cqzDesk.command('focusRoom', { roomId: r.id }).then((result) => { if (result.ok) cqzDesk.navigate('rooms', r.id); }) },
+            { label: zh ? '快速聊天…' : 'Quick chat…', enabled: online.length > 0 && enabled && featureOn(settings, 'roomText'),
+              click: () => openCqzText(r.id) },
+            { label: online.length === 1 ? (zh ? '发信号给 ' : 'Send signal to ') + online[0].name : zh ? '发信号' : 'Send signal',
+              enabled: enabled && online.length > 0,
+              submenu: online.length === 1 ? mark(online[0]) : online.map((member) => ({
+                label: member.name + ' · ' + member.id.slice(0, 8), submenu: mark(member),
+              })),
+            },
+            { label: zh ? '打开房间详情' : 'Open room details', click: () => open('rooms', r.id) },
+          ],
+        };
+      });
+      tray.setDesk(zh ? 'CQZ 主端' : 'CQZ Host', menuSignature, [
+        ...(current ? [
+          { label: (zh ? '当前：' : 'Current: ') + current.name, enabled: false },
+          { label: zh ? '快速聊天…' : 'Quick chat…', enabled: !!onlineByRoom.get(current.id)?.length && enabled && featureOn(settings, 'roomText'),
+            click: () => openCqzText(current.id) },
+        ] : []),
         { label: zh ? '房间概览' : 'Rooms', click: () => open('rooms') },
         { label: zh ? '新建房间…' : 'New room…', click: () => open('rooms', undefined, { create: true }) },
         { label: (zh ? '收件台 · ' : 'Inbox · ') + count, click: () => open('inbox') },
@@ -1566,10 +1729,13 @@ function start(): void {
           click: () => open('inbox', recent[0].roomId, { eventId: recent[0].id }) }] : []),
         ...recent.map((r) => ({ label: r.label, click: () => open('inbox', r.roomId, { eventId: r.id }) })),
         { label: zh ? '专注提醒' : 'Quiet alerts', type: 'checkbox', checked: desk.focusMode === true, click: (item) => cqzDesk.focusMode(item.checked) },
-        ...rooms.map((r) => ({ label: r.name, click: () => open('rooms', r.id) })),
+        ...(roomCommands.length ? [{ label: zh ? '房间快捷操作' : 'Room quick actions', submenu: roomCommands }] : []),
+        ...rooms.filter((r) => r.phase === 'closed').map((r) => ({ label: r.name, click: () => open('rooms', r.id) })),
       ]);
     };
+    refreshCqzTray = refreshDeskTray;
     cqzDesk.on('state', refreshDeskTray);
+    store.on('change', refreshDeskTray);
     refreshDeskTray();
     cqzDesk.setAssets(featureOn(settings, 'emotes') ? announcedEmoteHashes(settings.emoteWheel, settings.clickEmoteId) : []);
     void cqzDesk.start(featureOn(settings, 'rooms')); openSettingsWindow('room');
@@ -1578,7 +1744,7 @@ function start(): void {
   else if (settings.rejoinRoom && settings.lastRoomCode && featureOn(settings, 'rooms')) void room.join(settings.lastRoomCode);
   if (IS_MAC) {
     // A menu bar app: open settings only when there is something to do, otherwise point at the menu bar icon.
-    if (store.firstRun || !trusted()) openSettingsWindow();
+    if (store.firstRun || (!appLocalInput && !trusted())) openSettingsWindow();
     else overlays.toast(text().toastMenuBar, text().toastMenuBarBody);
   } else if (!process.argv.includes('--hidden')) {
     openSettingsWindow();

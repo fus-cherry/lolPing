@@ -12,7 +12,9 @@ export function StatusCard({ settings, status }: { settings: Settings; status: A
   const noAccess = status.helper === 'noAccess';
   const dot = failed || noAccess ? ' failed' : status.enabled ? '' : ' off';
   const title = failed ? t.statusHelperStopped : noAccess ? t.statusNoAccess : status.enabled ? t.statusOn : t.statusOff;
-  const hint = failed
+  const hint = status.appLocalInput
+    ? (t.lang.startsWith('zh') ? '快捷键只在 CQZ 窗口聚焦时响应。其他应用中请用菜单栏。' : 'Keys work only while CQZ is focused. In other apps, use the menu bar.')
+    : failed
     ? t.statusFailedHint
     : noAccess
       ? t.statusNoAccessHint

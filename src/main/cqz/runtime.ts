@@ -1,3 +1,4 @@
+import { chooseRoomShortcut, type RoomShortcut } from '../../shared/cqz/roomKeys';
 import { parseTextInput } from '../../shared/textCommands';
 import { advertiseCqz, discoverCqz } from './discovery';
 import QRCode from 'qrcode';
@@ -10,7 +11,7 @@ import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { CqzDeskReply, CqzDeskState, DeskAudience, DeskSelection, RoomPhase } from '../../shared/cqz/desk';
-import type { CqzRole } from '../../shared/lanRecipients';
+import type { CqzRole, LanRecipient } from '../../shared/lanRecipients';
 import { CqzDesk } from './desk';
 import { CqzGuest, CqzHost } from './service';
 import { createIdentity, isLanIPv4, record, type CqzCertificate } from './tls';
@@ -26,6 +27,16 @@ export function lanInterfaces(): string[] {
   return [...new Set(Object.values(networkInterfaces()).flatMap((rows) =>
     (rows ?? []).filter((it) => !it.internal && isLanIPv4(it.address)).map((it) => it.address)))];
 }
+
+export type CqzQuickText = {
+  key: string;
+  roomName: string;
+  options: readonly LanRecipient[];
+  submit(text: string, selection: DeskSelection): 'sent' | 'unknown' | 'recipientChanged' | 'choosePrompt';
+};
+const quickTextResult = (r: CqzDeskReply): ReturnType<CqzQuickText['submit']> => r.ok ? 'sent' :
+  r.error === 'unknownCommand' ? 'unknown' : r.error === 'choosePrompt' ? 'choosePrompt' : 'recipientChanged';
+type QuickPeer = { id: string; session: string };
 
 export class CqzRuntime extends EventEmitter {
   private readonly desk = new CqzDesk();
@@ -167,9 +178,110 @@ export class CqzRuntime extends EventEmitter {
   hasAssetPeer(peer: string): boolean { return !!(this.host ?? this.guest)?.assetPeer(peer); }
   sendAsset(peer: string, body: Record<string, unknown>): void { (this.host ?? this.guest)?.sendAsset(peer, body); }
 
+  switchRoom(shortcut: RoomShortcut, from?: string): { roomId: string; name: string; hasRecipients: boolean } | null {
+    if (!this.host || !this.readyForQuickAction()) return null;
+    const room = chooseRoomShortcut(this.desk.roomChoices(), from ?? this.roomFocus, shortcut);
+    if (!room) return null;
+    this.setRoomFocus(room.id);
+    this.navigate('rooms', room.id);
+    return { roomId: room.id, name: room.name, hasRecipients: (this.desk.audience(room.id)?.options.length ?? 0) > 0 };
+  }
+
+  private setRoomFocus(roomId: string): boolean {
+    if (roomId === this.roomFocus) return false;
+    this.roomFocus = roomId;
+    this.unseenSignals.delete(roomId);
+    this.deferSave();
+    return true;
+  }
+
   quickComposeAvailable(): boolean {
     if (this.guest) return this.guest.snapshot().phase === 'online';
     return (this.desk.audience(this.roomFocus)?.options.length ?? 0) > 0;
+  }
+
+  private sendGuestText(raw: string): CqzDeskReply {
+    const guest = this.guest;
+    if (!guest) return response(false, 'notConnected');
+    const input = parseTextInput(raw);
+    if (input.kind === 'text') return response(guest.send(input.text), 'notConnected');
+    if (input.kind === 'empty' || input.kind === 'unknown') return response(false, 'unknownCommand');
+    const kind = input.kind === 'ready' ? 'ready' : 'vote';
+    const requests = guest.prompts.values().filter((p) => p.direction === 'in' && p.phase === 'pending' && p.kind === kind);
+    if (requests.length > 1) return response(false, 'choosePrompt');
+    if (requests.length === 1) return response(guest.answer(requests[0].id, input.kind !== 'noff'), 'requestChanged');
+    return input.kind === 'noff' ? response(false, 'choosePrompt') : response(guest.ask(kind, input.topic ?? ''), 'couldNotApply');
+  }
+
+  private sendHostText(audience: DeskAudience, selection: DeskSelection, raw: string): CqzDeskReply {
+    const host = this.host;
+    if (!host) return response(false, 'recipientChanged');
+    const input = parseTextInput(raw);
+    if (input.kind === 'empty' || input.kind === 'unknown') return response(false, 'unknownCommand');
+    if (input.kind === 'text') return response(host.dispatch(audience, selection, input.text), 'recipientChanged');
+    const allowed = this.desk.target(audience, selection);
+    if (!allowed.ok) return response(false, 'recipientChanged');
+    if (allowed.value.length !== 1) return response(false, 'choosePrompt');
+    const member = allowed.value[0];
+    const kind = input.kind === 'ready' ? 'ready' : 'vote';
+    const room = audience.roomId;
+    const prompts = host.prompts.values().filter((p) => p.roomId === room && p.actorId === member.id &&
+      p.direction === 'in' && p.phase === 'pending' && p.kind === kind);
+    if (prompts.length > 1) return response(false, 'choosePrompt');
+    const ok = prompts.length === 1 ? host.answer(prompts[0].id, room, input.kind !== 'noff')
+      : input.kind !== 'noff' && host.ask(member, kind, input.topic ?? '');
+    return response(ok, 'choosePrompt');
+  }
+
+  private readyForQuickAction(): boolean {
+    return this.loaded && this.storageUsable && this.networkEnabled && !this.stopping;
+  }
+
+  /** Opens a self-contained composer without changing the visible desk room or its drafts. */
+  quickText(roomId?: string): CqzQuickText | null {
+    if (!this.readyForQuickAction()) return null;
+    if (this.guest) {
+      const guest = this.guest;
+      const socket = guest.assetPeer('cqz2:host');
+      const key = guest.connectedRoomId();
+      if (!socket || !key) return null;
+      const view = guest.snapshot();
+      return { key, roomName: view.roomName, options: [{ id: 'host', name: view.hostName }], submit: (raw) => {
+        if (!this.readyForQuickAction() || guest.assetPeer('cqz2:host') !== socket) return 'recipientChanged';
+        return quickTextResult(this.sendGuestText(raw));
+      } };
+    }
+    const host = this.host;
+    const id = roomId ?? this.roomFocus;
+    const room = this.desk.quickRoom(id);
+    if (!host || !room?.audience.options.length) return null;
+    const { audience, people: peers } = room;
+    const options = audience.options.map(({ id }) => {
+      const name = peers.find((p) => p.id === id)?.name ?? id.slice(0, 8);
+      return { id, name: peers.filter((p) => p.name === name).length > 1 ? name + ' · ' + id.slice(0, 8) : name };
+    });
+    return { key: id, roomName: room.name, options, submit: (raw, selection) => {
+      if (!this.readyForQuickAction()) return 'recipientChanged';
+      return quickTextResult(this.sendHostText(audience, selection, raw));
+    } };
+  }
+
+  /** Pins a guest's menu action to the session present when its native menu was built. */
+  quickGuestSignal(): ((signal: CqzSignal) => boolean) | null {
+    const guest = this.guest;
+    const socket = guest?.assetPeer('cqz2:host');
+    if (!this.readyForQuickAction() || !guest || !socket) return null;
+    return (signal) => this.readyForQuickAction() && guest.assetPeer('cqz2:host') === socket && guest.sendSignal(signal);
+  }
+
+  /** Handles one explicit menu selection; does not modify the global signal or room selection. */
+  quickSignal(roomId: string, peer: QuickPeer, signal: CqzSignal, roomEpoch: number): boolean {
+    if (!this.readyForQuickAction() || !this.host) return false;
+    const audience = this.desk.audience(roomId);
+    if (!audience || audience.roomEpoch !== roomEpoch ||
+      !audience.options.some((p) => p.id === peer.id && p.session === peer.session)) return false;
+    const result = this.desk.target(audience, [peer.id]);
+    return result.ok && result.value.length === 1 && this.host.sendSignal(result.value[0], signal);
   }
 
   sendSignal(signal: CqzSignal): boolean {
@@ -197,17 +309,7 @@ export class CqzRuntime extends EventEmitter {
         case 'leave': this.guest.leave(); return { ok: true };
         case 'ask': return response(promptKind(a.kind) && this.guest.ask(a.kind, one(a.text, 250)));
         case 'answer': return response(typeof a.yes === 'boolean' && this.guest.answer(eventIdFrom(a), a.yes), 'requestChanged');
-        case 'send': {
-          const input = parseTextInput(one(a.text, 2048));
-          if (input.kind === 'text') return response(this.guest.send(input.text), 'notConnected');
-          if (input.kind === 'empty' || input.kind === 'unknown') return response(false, 'unknownCommand');
-          const kind = input.kind === 'ready' ? 'ready' : 'vote';
-          const requests = this.guest.prompts.values().filter((p) => p.direction === 'in' && p.phase === 'pending' && p.kind === kind);
-          if (requests.length > 1) return response(false, 'choosePrompt');
-          if (requests.length === 1) return response(this.guest.answer(requests[0].id, input.kind !== 'noff'), 'requestChanged');
-          return input.kind === 'noff' ? response(false, 'choosePrompt') :
-            response(this.guest.ask(kind, input.topic ?? ''), 'couldNotApply');
-        }
+        case 'send': return this.sendGuestText(one(a.text, 2048));
         default: return response(false, 'role');
       }
     }
@@ -218,12 +320,7 @@ export class CqzRuntime extends EventEmitter {
     switch (action) {
       case 'focusRoom': {
         if (room && !this.desk.snapshot().rooms.some((r) => r.id === room)) return response(false);
-        if (room && this.roomFocus !== room) {
-          this.roomFocus = room;
-          this.unseenSignals.delete(room);
-          this.deferSave();
-          this.emit('state');
-        }
+        if (room && this.setRoomFocus(room)) this.emit('state');
         return { ok: true };
       }
       case 'selectSignal': {
@@ -313,25 +410,9 @@ export class CqzRuntime extends EventEmitter {
         const draft = this.drafts.get(token);
         const selection: DeskSelection | null = a.selection === 'all' ? 'all' : list(a.selection, 64);
         if (!draft || draft.audience.roomId !== room || draft.expires < Date.now() || !selection) return response(false, 'recipientChanged');
-        const input = parseTextInput(one(a.text, 2048));
-        if (input.kind === 'empty' || input.kind === 'unknown') return response(false, 'unknownCommand');
-        if (input.kind !== 'text') {
-          const allowed = this.desk.target(draft.audience, selection);
-          if (!allowed.ok) return response(false, 'recipientChanged');
-          if (allowed.value.length !== 1) return response(false, 'choosePrompt');
-          const member = allowed.value[0];
-          const kind = input.kind === 'ready' ? 'ready' : 'vote';
-          const prompts = h.prompts.values().filter((p) => p.roomId === room && p.actorId === member.id &&
-            p.direction === 'in' && p.phase === 'pending' && p.kind === kind);
-          if (prompts.length > 1) return response(false, 'choosePrompt');
-          const ok = prompts.length === 1 ? h.answer(prompts[0].id, room, input.kind !== 'noff')
-            : input.kind !== 'noff' && h.ask(member, kind, input.topic ?? '');
-          if (ok) this.drafts.delete(token);
-          return response(ok, 'choosePrompt');
-        }
-        const accepted = h.dispatch(draft.audience, selection, input.text);
-        if (accepted) this.drafts.delete(token);
-        return response(accepted, 'recipientChanged');
+        const sent = this.sendHostText(draft.audience, selection, one(a.text, 2048));
+        if (sent.ok) this.drafts.delete(token);
+        return sent;
       }
       case 'retryMessage': return response(h.retry(room, one(a.messageId)), 'notConnected');
       case 'reply':

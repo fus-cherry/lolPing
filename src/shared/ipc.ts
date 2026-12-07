@@ -1,3 +1,4 @@
+import type { RoomShortcut } from './cqz/roomKeys';
 import type { CqzDeskApi } from './cqz/desk';
 import type { EmoteArt, EmoteFile, EmoteRef, ImportResult, SoundResult } from './emotes';
 import type { Lang } from './i18n';
@@ -118,7 +119,7 @@ export function parseMateGlow(raw: unknown): MateGlow | null {
   return { box: { x, y, w, h }, color: g.color, rgb, delay: g.delay, ...(ticket === undefined ? {} : { ticket }) };
 }
 
-export const TEXT_CH = { submit: 'text:submit', cancel: 'text:cancel', strings: 'text:strings' } as const;
+export const TEXT_CH = { submit: 'text:submit', cancel: 'text:cancel', strings: 'text:strings', draft: 'text:draft', switchRoom: 'text:switchRoom' } as const;
 
 /** The text box's words, in the language the app uses. */
 export interface TextBoxText {
@@ -131,14 +132,23 @@ export interface TextBoxText {
   votesOff: string;
   recipients?: { options: readonly LanRecipient[]; label: string; all: string };
   recipientChanged?: string;
+  choosePrompt?: string;
+  /** For CQZ quick chat, drafting is allowed before choosing explicit recipients. */
+  composeBeforePicking?: boolean;
+  draft?: string;
+  allowRoomSwitch?: boolean;
+  keyboardHint?: string;
+  scope?: string;
 }
 
 /** What the app made of a submit: 'sent' closes the box, the others keep it open with a hint. */
-export type TextAnswer = 'sent' | 'unknown' | 'votesOff' | 'recipientChanged';
+export type TextAnswer = 'sent' | 'unknown' | 'votesOff' | 'recipientChanged' | 'choosePrompt';
 
 export interface TextApi {
   /** Resolves with the app's answer; on 'sent' the window closes. */
   submit(text: string, recipients?: readonly string[] | 'all'): Promise<TextAnswer>;
+  draft(text: string): void;
+  switchRoom(shortcut: RoomShortcut, draft: string): void;
   cancel(): void;
   strings(): Promise<TextBoxText | null>;
 }
@@ -218,6 +228,8 @@ export interface AppStatus {
    * left by an update (ad-hoc signatures change every build): it has to be removed and added again.
    */
   staleAccess?: boolean;
+  /** CQZ2 macOS: system-wide input helper intentionally not running. */
+  appLocalInput?: boolean;
   /**
    * Linux only: the helper can't read /dev/input yet (a Wayland session without access). `command` is the line that
    * sets that up by hand; the Set up button does the same.

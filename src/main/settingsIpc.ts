@@ -1,5 +1,6 @@
 import { globalShortcut, ipcMain, shell } from 'electron';
 import { isCustomRef, isEmoteFx, isEmoteRefShape, type CustomEmote, type EmoteRef, type ImportResult, type SoundResult } from '../shared/emotes';
+import { cqzLocalReserved } from '../shared/cqz/localKeys';
 import type { Strings } from '../shared/i18n';
 import {
   SETTINGS_CH, TEAMMATE_HISTORY_OPS, type About, type AppStatus, type CheckAgentResult, type CheckKeyResult, type LinuxSetupResult,
@@ -37,6 +38,7 @@ export interface SettingsIpcDeps {
   about(): About;
   retryHelper(): void;
   setCapturing(on: boolean): void;
+  appLocalInput?: boolean;
   /** Hides the settings window for three seconds, then names the app that stayed in front; the capture button asks. */
   captureForegroundApp(): Promise<string | null>;
   /** The apps the user can switch to, with icons; the app-exception list's dropdown asks. */
@@ -137,14 +139,18 @@ export function registerSettingsIpc(d: SettingsIpcDeps): void {
       if (sameHotkey(patch.toggleHotkey, patch.textHotkey ?? d.store.get().textHotkey)) {
         return { ok: false, error: d.text().shortcutClash, settings: d.store.get() };
       }
-      const error = hotkeyConflict(patch.toggleHotkey, d.store.get().toggleHotkey, d.text(), d.platform);
+      const error = d.appLocalInput
+        ? cqzLocalReserved(patch.toggleHotkey) ? d.text().hotkeyTaken(hotkeyLabel(patch.toggleHotkey, d.platform)) : null
+        : hotkeyConflict(patch.toggleHotkey, d.store.get().toggleHotkey, d.text(), d.platform);
       if (error) return { ok: false, error, settings: d.store.get() };
     }
     if (patch.textHotkey) {
       if (sameHotkey(patch.textHotkey, patch.toggleHotkey ?? d.store.get().toggleHotkey)) {
         return { ok: false, error: d.text().shortcutClash, settings: d.store.get() };
       }
-      const error = hotkeyConflict(patch.textHotkey, d.store.get().textHotkey, d.text(), d.platform);
+      const error = d.appLocalInput
+        ? cqzLocalReserved(patch.textHotkey) ? d.text().hotkeyTaken(hotkeyLabel(patch.textHotkey, d.platform)) : null
+        : hotkeyConflict(patch.textHotkey, d.store.get().textHotkey, d.text(), d.platform);
       if (error) return { ok: false, error, settings: d.store.get() };
     }
     return { ok: true, settings: d.store.update(patch) };

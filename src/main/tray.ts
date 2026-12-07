@@ -88,6 +88,7 @@ export class AppTray {
   private deskSignature = '';
   private teammate: TrayTeammate = null;
   private destroyed = false;
+  private roomIndicator = '';
 
   /** `mac` switches to menu bar behaviour: template icons, and a click opens the menu (which has Settings…). */
   constructor(
@@ -152,6 +153,13 @@ export class AppTray {
     this.deskSignature = signature;
     this.deskMenu = items;
     this.render();
+  }
+
+  /** Native menu-bar text stays visible without opening or focusing an app window. */
+  setRoomIndicator(title: string): void {
+    if (this.destroyed || this.roomIndicator === title) return;
+    this.roomIndicator = title;
+    this.tray.setTitle(title);
   }
 
   setTeammate(teammate: TrayTeammate): void {

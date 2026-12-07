@@ -183,3 +183,36 @@ it('restores the last room, scopes failed delivery retries, and requires archive
     root.remove();
   }
 });
+
+it('uses the focused room search to pick a room without treating IME Enter as a choice', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = document.createElement('div'); document.body.append(root);
+  const ui = createRoot(root);
+  const desk = new CqzDesk();
+  const front = good(desk.create('前台')), back = good(desk.create('仓库'));
+  const command = vi.fn(async (): Promise<CqzDeskReply> => ({ ok: true }));
+  const api: CqzDeskApi = { command, state: async () => null, onState: () => () => {} };
+  const state: CqzDeskState = { role: 'host', network: 'online', sends: [], ...desk.snapshot() };
+  const press = async (el: HTMLElement, key: string, options: KeyboardEventInit = {}) => {
+    await act(async () => { el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options })); });
+  };
+  try {
+    await act(async () => ui.render(createElement(Desk, { state, api, zh: true })));
+    await press(root.querySelector('textarea')!, 'k', { metaKey: true, code: 'KeyK' });
+    const search = root.querySelector<HTMLInputElement>('input[aria-label="搜索房间或成员"]')!;
+    expect(document.activeElement).toBe(search);
+    await press(search, 'ArrowDown');
+    expect(document.activeElement).toBe(root.querySelector('button[data-room-choice="' + front.id + '"]'));
+    await press(document.activeElement as HTMLElement, 'ArrowUp');
+    expect(document.activeElement).toBe(search);
+    await type(search, '仓');
+    await press(search, 'Enter', { isComposing: true });
+    expect(command).toHaveBeenLastCalledWith('focusRoom', { roomId: front.id });
+    await press(search, 'Enter');
+    expect(root.querySelector('button[aria-current="page"]')?.getAttribute('data-room-choice')).toBe(back.id);
+    expect(command).toHaveBeenLastCalledWith('focusRoom', { roomId: back.id });
+  } finally {
+    await act(async () => ui.unmount());
+    root.remove();
+  }
+});

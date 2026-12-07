@@ -8,12 +8,14 @@
   </head>
   <body>
     <main class="lol-frame">
+      <div id="scope" hidden role="status"></div>
       <fieldset id="recipients" hidden><legend id="recipient-label"></legend><div id="recipient-list"></div></fieldset>
       <div class="row">
         <input id="message" type="text" autocomplete="off" autofocus />
         <span id="count" hidden></span>
       </div>
-      <small id="hint"></small>
+      <small id="hint" role="status"></small>
+      <small id="keyboard-hint" hidden></small>
     </main>
     <script type="module" src="./main.ts"></script>
   </body>

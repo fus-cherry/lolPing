@@ -13,6 +13,8 @@ input::placeholder { color: var(--grey-2); font-weight: 400; }
 #count.full { color: var(--red); }
 small { display: block; height: 18px; margin-top: 1px; padding: 0 2px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--grey-1); font-size: 11px; line-height: 18px; }
 small.warn { color: var(--red); }
+#scope { font-size: 14px; font-weight: 700; padding: 2px 8px; overflow-wrap: anywhere; color: var(--gold-1); }
+[hidden] { display: none !important; }
 
 #recipients { max-height: 152px; overflow: auto; margin: 0 0 4px; border: 1px solid var(--gold-5); background: #101923; }
 #recipient-list label { display: flex; gap: 8px; align-items: center; min-height: 24px; }
