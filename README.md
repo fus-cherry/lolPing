@@ -26,6 +26,10 @@
 
 Pings and emotes show up in whole-screen capture, so friends watching your Discord or OBS stream see them too. lolPing is a desktop toy: it doesn't read, change or hook into League itself.
 
+## CQZ LAN pairing
+
+In **Settings → Room**, select Host or Guest to use independent LAN-only pairings. The host can send to one, several, or all connected guests. See [CQZ LAN host and guest](docs/cqz-lan.md).
+
 ## Linux (experimental)
 
 You can build an experimental AppImage and `.deb` locally for Linux x64 on X11 and Wayland. Alt + drag and Ctrl + drag work as on Windows. Caps Lock triggers and automatic fullscreen-game detection are not available, and the AI teammate is off.

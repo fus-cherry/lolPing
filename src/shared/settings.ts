@@ -1,3 +1,4 @@
+import type { CqzRole } from './lanRecipients';
 import { DEFAULT_CLICK_EMOTE, DEFAULT_EMOTE_WHEEL } from './emoteCatalog';
 import {
   CUSTOM_NAME_MAX, MAX_CUSTOM_EMOTES, customHash, isCustomRef, isEmoteFx, normalizeClickEmote, normalizeEmoteWheel,
@@ -70,6 +71,8 @@ export interface Settings {
   /** Pings per second accepted from each room member; 0 = unlimited. */
   incomingPingLimit: number;
   allowInternet: boolean;
+  /** A saved role starts without restoring previous invitations. */
+  cqzRole: CqzRole | null;
   rejoinRoom: boolean;
   /** Canonical code of the room to rejoin on launch. */
   lastRoomCode: string | null;
@@ -136,6 +139,7 @@ export const DEFAULT_SETTINGS: Settings = {
   tagColorCustom: null,
   incomingPingLimit: 5,
   allowInternet: true,
+  cqzRole: null,
   rejoinRoom: true,
   lastRoomCode: null,
   roomMuted: false,
@@ -409,6 +413,7 @@ export function normalizeSettings(raw: unknown, platform: Platform = 'win', iden
     tagColorCustom: isTagRgb(r.tagColorCustom) ? readableTagRgb(r.tagColorCustom) : null,
     incomingPingLimit: num(r.incomingPingLimit, 'incomingPingLimit'),
     allowInternet: bool(r.allowInternet, 'allowInternet'),
+    cqzRole: r.cqzRole === 'host' || r.cqzRole === 'guest' ? r.cqzRole : null,
     rejoinRoom: bool(r.rejoinRoom, 'rejoinRoom'),
     lastRoomCode: roomCode(r.lastRoomCode),
     roomMuted: bool(r.roomMuted, 'roomMuted'),

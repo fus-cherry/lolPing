@@ -95,6 +95,8 @@ export type RoomToast =
 
 export interface RoomDeps {
   transports: Transport[];
+  /** Each CQZ pairing uses a unique code, one signed remote identity and LAN unicast only. */
+  pairOnly?: boolean;
   now(): number;
   randomBytes(n: number): Uint8Array;
   deriveKeys(canonical: string): Promise<RoomKeys>;
@@ -182,6 +184,7 @@ export class RoomManager extends EventEmitter {
   private joinedAt = 0;
   private lastState = '';
   private internetAllowed = true;
+  private pairedPeer: string | null = null;
   /** The transports running for this room: all of them, except the internet one while it isn't allowed. */
   private readonly active = new Set<Transport>();
   private readonly relayCap: RateLimiter;
@@ -190,6 +193,9 @@ export class RoomManager extends EventEmitter {
 
   constructor(private readonly deps: RoomDeps) {
     super();
+    if (deps.pairOnly && (deps.transports.length !== 1 || deps.transports.some((t) => t.kind !== 'lan' || t.shared))) {
+      throw new Error('pairing requires exactly one LAN unicast transport');
+    }
     this.identity = makeIdentity(deps.randomBytes(32));
     this.self = peerIdOf(this.identity.pk);
     this.signedGuard = new ReplayGuard(deps.now);
@@ -408,6 +414,7 @@ export class RoomManager extends EventEmitter {
     this.identity = makeIdentity(this.deps.randomBytes(32));
     this.self = peerIdOf(this.identity.pk);
     this.seq = 0;
+    this.pairedPeer = null;
     this.phase = 'joining';
     this.code = code;
     this.signedGuard = new ReplayGuard(this.deps.now);
@@ -506,6 +513,8 @@ export class RoomManager extends EventEmitter {
     const decoded = plain && decodeSigned(plain);
     if (!decoded || decoded.msg.peer === this.self) return;
     const { msg, body, sig } = decoded;
+    if (this.deps.pairOnly && this.pairedPeer !== null && msg.peer !== this.pairedPeer) return;
+    if (this.deps.pairOnly && !sig && msg.t !== 'chunk') return;
     // Chunks are never signed (a signature wouldn't fit), and needn't be: a still is checked against its hash when
     // assembled. So whoever a chunk claims to be from, it never moves a replay window, a liveness clock or a route.
     if (msg.t === 'chunk') {
@@ -585,6 +594,10 @@ export class RoomManager extends EventEmitter {
 
   /** `pk` is the key a signed presence proved, null for an unsigned one; it takes over a member an unsigned one made. */
   private onPresence(t: Transport, key: PeerKey, msg: PresenceMsg, pk: KeyObject | null): void {
+    if (this.deps.pairOnly) {
+      if (!pk || msg.proto !== PROTOCOL_VERSION || (this.pairedPeer !== null && this.pairedPeer !== msg.peer)) return;
+      this.pairedPeer = msg.peer;
+    }
     let m = this.members.get(msg.peer);
     const isNew = !m;
     // A member that timed out and comes back with the same ID is the same app waking up or reconnecting over a

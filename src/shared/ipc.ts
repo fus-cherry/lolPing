@@ -1,5 +1,6 @@
 import type { EmoteArt, EmoteFile, EmoteRef, ImportResult, SoundResult } from './emotes';
 import type { Lang } from './i18n';
+import type { CqzAction, CqzState, LanRecipient } from './lanRecipients';
 import type { PingId } from './pings';
 import type { Platform } from './platform';
 import type { HelperStatus, WheelKind } from './protocol';
@@ -127,14 +128,16 @@ export interface TextBoxText {
   unknown: string;
   /** Shown instead of the hint for a vote command while votes are switched off. */
   votesOff: string;
+  recipients?: { options: readonly LanRecipient[]; label: string; all: string };
+  recipientChanged?: string;
 }
 
 /** What the app made of a submit: 'sent' closes the box, the others keep it open with a hint. */
-export type TextAnswer = 'sent' | 'unknown' | 'votesOff';
+export type TextAnswer = 'sent' | 'unknown' | 'votesOff' | 'recipientChanged';
 
 export interface TextApi {
   /** Resolves with the app's answer; on 'sent' the window closes. */
-  submit(text: string): Promise<TextAnswer>;
+  submit(text: string, recipients?: readonly string[] | 'all'): Promise<TextAnswer>;
   cancel(): void;
   strings(): Promise<TextBoxText | null>;
 }
@@ -315,6 +318,8 @@ export interface SettingsApi {
   /** Linux: runs the input setup as root through pkexec and starts the helper again. */
   linuxSetup(): Promise<LinuxSetupResult>;
   getRoom(): Promise<RoomState>;
+  cqz(action: CqzAction, arg?: string): Promise<CqzState>;
+  onCqz(cb: (s: CqzState) => void): () => void;
   onRoom(cb: (s: RoomState) => void): () => void;
   createRoom(): Promise<void>;
   /** Accepts a code or any text containing one. */

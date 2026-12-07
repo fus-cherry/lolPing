@@ -1,5 +1,5 @@
 import {
-  app, clipboard, ClipboardItem, dialog, Menu, nativeImage, powerMonitor, safeStorage, screen, shell, systemPreferences,
+  app, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, powerMonitor, safeStorage, screen, shell, systemPreferences,
 } from 'electron';
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes, randomInt } from 'node:crypto';
@@ -38,6 +38,10 @@ import { EmoteTransfer } from './emoteTransfer';
 import { isFile } from './fileState';
 import { InputBridge } from './inputBridge';
 import { LanTransport } from './lanTransport';
+import { LanPairings } from './lanPairings';
+import { LanRoomPool } from './lanRoomPool';
+import type { CqzRole, CqzState, LanAudience } from '../shared/lanRecipients';
+import type { RemoteEmote, RemotePing, RoomDeps, RemoteText } from './roomManager';
 import { manualCommand, runLinuxSetup, SETUP_SCRIPT, stageManualScript } from './linuxSetup';
 import { RelPoints } from './relPoints';
 import { RELAYS } from './relays';
@@ -312,8 +316,8 @@ function start(): void {
   // Room: pings shared with other lolPing users, on the network and through public relays.
   const lan = new LanTransport();
   const relay = new RelayTransport({ urls: relayUrls() });
-  const room = new RoomManager({
-    transports: [lan, relay],
+  const cqzPool = new LanRoomPool(lan, 17); // 16 independent pairings, plus the legacy room during a transition.
+  const roomDeps: Omit<RoomDeps, 'transports'> = {
     now: Date.now,
     randomBytes: (n) => randomBytes(n),
     deriveKeys: deriveRoomKeys,
@@ -328,7 +332,10 @@ function start(): void {
     },
     // With emotes switched off we announce none, so friends don't send stills for emotes we won't use.
     announceEmotes: () => (featureOn(settings, 'emotes') ? announcedEmoteHashes(settings.emoteWheel, settings.clickEmoteId) : []),
-  });
+  };
+  const room = new RoomManager({ ...roomDeps, transports: [cqzPool.createChannel(), relay] });
+  let cqz: LanPairings | null = null;
+  let cqzAudience: LanAudience | null = null;
   // Custom emote stills travel both ways: this side asks for friends' hashes and answers wants for our own.
   const transfer = new EmoteTransfer({
     now: Date.now,
@@ -343,8 +350,8 @@ function start(): void {
     },
     announced: () => announcedEmoteHashes(settings.emoteWheel, settings.clickEmoteId),
     put: (hash, bytes) => void cache.put(hash, bytes),
-    routeOf: (peer) => room.routeKind(peer),
-    sendToLan: (peer, body) => room.sendToLan(peer, body),
+    routeOf: (peer) => cqz ? cqz.roomForPeer(peer)?.routeKind(peer) ?? null : room.routeKind(peer),
+    sendToLan: (peer, body) => (cqz ? cqz.roomForPeer(peer) : room)?.sendToLan(peer, body),
     broadcastShared: (body) => room.broadcastShared(body),
     spareSharedToken: (keep) => room.spareSharedToken(keep),
   });
@@ -424,11 +431,12 @@ function start(): void {
       room: {
         joinClipboard: () => {
           void clipboardCode().then((code) => {
-            if (code) void room.join(code);
+            if (cqz) openSettingsWindow('room');
+            else if (code) void room.join(code);
             else overlays.toast(text().toastNoCode, text().toastNoCodeBody);
           });
         },
-        create: () => void room.create(),
+        create: () => { if (cqz) openSettingsWindow('room'); else void room.create(); },
         copyCode: copyRoomCode,
         setMuted: (on) => store.update({ roomMuted: on }),
         leave: () => room.leave(),
@@ -470,27 +478,38 @@ function start(): void {
     tray.setRoom({ code: s.code, count: s.members.length, muted: settings.roomMuted });
     settingsWindow()?.webContents.send(SETTINGS_CH.roomChanged, s);
   }
-  const syncRoomFlags = (): void => room.setStatusFlags({ paused: !enabled, roomMuted: settings.roomMuted });
+  const syncRoomFlags = (): void => {
+    const flags = { paused: !enabled, roomMuted: settings.roomMuted };
+    room.setStatusFlags(flags);
+    cqz?.setStatusFlags(flags);
+  };
   room.on('state', pushRoom);
   // The vote widget and the roster live in their own windows that never take focus.
   const panels = new PanelWindows();
   // The room keys (Alt+T and the panel key) are the helper's only while a room is active, so they reach other apps otherwise.
   let live = liveKeys(settings, { active: false }, enabled);
+  const currentLiveKeys = () => {
+    const legacy = liveKeys(settings, { active: room.state().phase === 'active' }, enabled);
+    if (!cqz) return legacy;
+    const { text } = liveKeys(settings, { active: cqz.audience().kind !== 'offline' }, enabled);
+    const { panel } = liveKeys(settings, { active: cqz.activeRoom() !== undefined }, enabled);
+    return { text, panel };
+  };
   const sendConfig = (): void => {
-    live = liveKeys(settings, { active: room.state().phase === 'active' }, enabled);
+    live = currentLiveKeys();
     // The helper stops reporting a held panel key once it is off, so the roster would stay up: hide it here.
     if (!live.panel) panels.hideRoster();
     bridge.send(configCommand(effective(settings), enabled, live));
   };
   room.on('state', () => {
-    const next = liveKeys(settings, { active: room.state().phase === 'active' }, enabled);
+    const next = currentLiveKeys();
     if (next.text !== live.text || next.panel !== live.panel) sendConfig();
   });
   overlays.on('displays', pushRoom);
   room.on('remotePing', (p) => overlays.spawnRemote(p));
   overlays.on('shared', (p: SharedPing) => {
     const shared = toShared(overlays.numbered(), p.displayId, p.x, p.y);
-    if (shared) room.sendPing(p.id, shared);
+    if (shared) (cqz ?? room).sendPing(p.id, shared);
   });
   room.on('remoteEmote', (p) => {
     if (featureOn(settings, 'emotes')) overlays.spawnRemoteEmote(p);
@@ -499,7 +518,7 @@ function start(): void {
     const shared = toShared(overlays.numbered(), p.displayId, p.x, p.y);
     // The effect and the League sound ride on the message, so friends get the sender's picks even before they have the image.
     const custom = settings.customEmotes.find((c) => c.id === p.ref);
-    if (shared) room.sendEmote(p.ref, shared, custom?.fx, custom?.leagueSound);
+    if (shared) (cqz ?? room).sendEmote(p.ref, shared, custom?.fx, custom?.leagueSound);
   });
   // This session's room lines: members' text and alive lines while the text feature is on, and our own.
   const history = new RoomHistory(() => refreshRoster());
@@ -529,8 +548,10 @@ function start(): void {
     }
     for (const m of s.members) memberNames.set(m.peer, m.name);
   });
+  const activeFeatureRoom = () => cqz ? cqz.activeRoom() : room;
   const panelState = (view: PanelState['view'], vote: PanelState['vote'], voteOver = false): PanelState => ({
-    view, lang: resolveLang(settings.language, app.getLocale()), max: MAX_MEMBERS, room: room.state(), history: history.lines(),
+    view, lang: resolveLang(settings.language, app.getLocale()), max: cqz ? 2 : MAX_MEMBERS,
+    room: (activeFeatureRoom() ?? room).state(), history: history.lines(),
     vote, voteOver, textOn: featureOn(settings, 'roomText'), votesOn: featureOn(settings, 'roomVotes'),
     volume: soundLevel(settings),
   });
@@ -549,7 +570,7 @@ function start(): void {
         sendOwnAlive(a.peer, screen.getCursorScreenPoint());
         break;
       case 'mute':
-        room.muteMember(a.peer, a.on);
+        activeFeatureRoom()?.muteMember(a.peer, a.on);
         break;
       case 'kick':
         startVote('kick', a.peer);
@@ -564,11 +585,16 @@ function start(): void {
   };
   // Votes run while the feature is on; with it off, members' votes and ballots are ignored here.
   let roomVotes: RoomVotes | null = null;
+  let votesRoom: RoomManager | undefined;
   const syncRoomVotes = (): void => {
-    const on = featureOn(settings, 'roomVotes');
-    if (on && !roomVotes) {
+    const active = featureOn(settings, 'roomVotes') ? activeFeatureRoom() : undefined;
+    if (votesRoom === active) return;
+    roomVotes?.stop();
+    roomVotes = null;
+    votesRoom = active;
+    if (active) {
       roomVotes = new RoomVotes({
-        room,
+        room: active,
         now: Date.now,
         randomId: () => randomBytes(4).toString('hex'),
         onView: (v, over) => (v ? panels.showVote(panelState('vote', v, over)) : panels.hideVote()),
@@ -576,17 +602,15 @@ function start(): void {
           const display = screen.getPrimaryDisplay();
           postLine(lineDeps, {
             kind: 'vote', owner: 'vote', tag: null, displayId: display.id, x: display.bounds.width / 2, y: display.bounds.height * 0.2,
-            text: voteResultLine(o, (peer) => memberNames.get(peer) ?? '?', text()),
+            text: voteResultLine(o, (peer) => active.state().members.find((m) => m.peer === peer)?.name ?? memberNames.get(peer) ?? '?', text()),
           });
         },
         onKicked: () => {
-          room.leave(); // also forgets the room code, so it isn't rejoined at the next start
+          if (cqz) cqz.removeRoom(active);
+          else room.leave(); // forgets the legacy room code
           overlays.toast(text().kickedYou, '');
         },
       });
-    } else if (!on && roomVotes) {
-      roomVotes.stop();
-      roomVotes = null;
     }
   };
   syncRoomVotes();
@@ -664,6 +688,7 @@ function start(): void {
       mate?.controller.cancel('pause');
       gesture.cancel();
       closeWords();
+      closeTextWindow();
     }
     const t = text();
     overlays.toast(on ? t.toastOn : t.toastOff, t.toastToggleHint(hotkeyLabel(store.get().toggleHotkey, PLATFORM)));
@@ -688,14 +713,32 @@ function start(): void {
   };
   /** "<name> - Alive" for the member whose name tag was clicked in the panel, shown here and sent to the room. */
   const sendOwnAlive = (peer: string, at: { x: number; y: number }): void => {
-    const who = room.state().members.find((m) => m.peer === peer);
-    if (!who || !featureOn(settings, 'roomText')) return;
+    const active = activeFeatureRoom();
+    const who = active?.state().members.find((m) => m.peer === peer);
+    if (!active || !who || !featureOn(settings, 'roomText')) return;
     const { shared, ...spot } = ownSpot(at);
     postLine(lineDeps, { kind: 'alive', owner: 'self', tag: ownTag(), ...spot, text: text().aliveLine(who.name) });
-    if (shared) room.sendAlive(peer, shared);
+    if (shared) active.sendAlive(peer, shared);
   };
-  registerTextWindow((raw, at) => {
+  registerTextWindow((raw, at, selected) => {
     const input = parseTextInput(raw);
+    if (cqz && input.kind === 'text') {
+      if (!enabled || !cqzAudience || !featureOn(settings, 'roomText')) return 'recipientChanged';
+      const { shared, ...spot } = ownSpot(at);
+      if (!shared) return 'recipientChanged';
+      const message = input.text;
+      const result = cqz.sendText(cqzAudience, selected, message, shared);
+      if (!result.ok) return 'recipientChanged';
+      postLine(lineDeps, { kind: 'text', owner: 'self', tag: ownTag(), ...spot, text: message });
+      return 'sent';
+    }
+    if (cqz && (input.kind === 'ff' || input.kind === 'ready' || input.kind === 'noff')) {
+      // Commands act in the roster's one active pair, never another guest or a multicasted text audience.
+      const active = cqz.signalTarget();
+      if (!active || !cqzAudience ||
+        (cqzAudience.kind === 'direct' ? cqzAudience.id !== active :
+          selected === 'all' || selected.length !== 1 || selected[0] !== active)) return 'recipientChanged';
+    }
     switch (input.kind) {
       case 'text':
         sendOwnText(input.text, at);
@@ -719,24 +762,105 @@ function start(): void {
   });
   onTextWindowGone(() => {
     textOpen = false;
+    cqzAudience = null;
     syncSuspended();
   });
   const openText = (): void => {
     if (!live.text || textOpen || capturing) return;
+    const audience = cqz?.audience() ?? null;
+    if (audience?.kind === 'offline') {
+      overlays.toast(text().cqzNoPeers, '');
+      return;
+    }
+    cqzAudience = audience;
     textOpen = true;
     syncSuspended();
     const t = text();
+    const direct = audience?.kind === 'direct' ? cqz?.state().find((pair) => pair.id === audience.id)
+      ?.members.find((member) => !member.self)?.name : undefined;
     try {
       openTextWindow(screen.getCursorScreenPoint(), {
-        placeholder: t.textBoxPlaceholder, hint: t.textBoxHint, unknown: t.textBoxUnknown, votesOff: t.textBoxVotesOff,
+        placeholder: cqz ? t.cqzChat : t.textBoxPlaceholder, hint: direct ? t.cqzTo(direct) : cqz ? '' : t.textBoxHint,
+        unknown: t.textBoxUnknown, votesOff: t.textBoxVotesOff, recipientChanged: t.cqzChanged,
+        ...(audience?.kind === 'choose' ? { recipients: { options: audience.options, label: t.cqzPick, all: t.cqzAll } } : {}),
       });
     } catch (err) {
       // No window will ever close to release the suspend, so release it here.
       console.warn('[text]', err);
       textOpen = false;
+      cqzAudience = null;
       syncSuspended();
     }
   };
+  const cqzState = (): CqzState => {
+    const signals = cqz?.signalTarget();
+    return {
+      role: cqz?.role ?? null,
+      pairs: cqz?.state().map(({ id, invite, members }) => {
+        const remote = members.find((m) => !m.self);
+        return { id, invite, name: remote?.name ?? null, online: remote?.path === 'lan', signals: signals === id };
+      }) ?? [],
+    };
+  };
+  const pushCqz = () => {
+    if (quitting) return;
+    if (cqz && !cqz.state().length) history.clear();
+    const next = currentLiveKeys();
+    if (next.panel !== live.panel || next.text !== live.text) sendConfig();
+    syncRoomVotes();
+    refreshRoster();
+    sendToSettings(SETTINGS_CH.cqzChanged, cqzState());
+  };
+  const setCqzRole = (role: CqzRole) => {
+    if (cqz?.role === role || cqz?.state().length) return;
+    closeTextWindow();
+    cqz?.close();
+    room.leave();
+    history.clear();
+    const pairings = new LanPairings(role, cqzPool, roomDeps);
+    cqz = pairings;
+    if (settings.cqzRole !== role) store.update({ cqzRole: role, lastRoomCode: null });
+    pairings.on('state', pushCqz);
+    pairings.on('remotePing', (p: RemotePing) => { if (enabled && !settings.roomMuted) overlays.spawnRemote(p); });
+    pairings.on('remoteEmote', (p: RemoteEmote) => {
+      if (enabled && !settings.roomMuted && featureOn(settings, 'emotes')) overlays.spawnRemoteEmote(p);
+    });
+    pairings.on('emotes', (peer: string, hashes: string[]) => transfer.announced(peer, hashes));
+    pairings.on('want', (w: Parameters<EmoteTransfer['onWant']>[0]) => transfer.onWant(w));
+    pairings.on('chunk', (c: Parameters<EmoteTransfer['onChunk']>[0]) => transfer.onChunk(c));
+    pairings.on('memberGone', (peer: string) => transfer.memberGone(peer));
+    pairings.on('remoteText', (id: string, line: RemoteText) => {
+      if (!enabled || settings.roomMuted || !featureOn(settings, 'roomText')) return;
+      const { tag, peer, displayId, x, y } = line;
+      const who = line.kind === 'alive' ? pairings.roomForId(id)?.state().members.find((m) => m.peer === line.who) : null;
+      const message = who ? text().aliveLine(who.name) : line.text;
+      if (message) postLine(lineDeps, { kind: line.kind, owner: peer, tag, displayId, x, y, text: message });
+    });
+    pushCqz();
+  };
+  ipcMain.handle(SETTINGS_CH.cqz, async (event, action: unknown, arg: unknown): Promise<CqzState> => {
+    if (settingsWindow()?.webContents !== event.sender) return { role: null, pairs: [], error: true };
+    if (action === 'get') return cqzState();
+    if (!featureOn(settings, 'rooms')) return { ...cqzState(), error: true };
+    let ok = true;
+    if (action === 'host' || action === 'guest') { setCqzRole(action); ok = cqz?.role === action; }
+    else if (action === 'exit' && cqz && !cqz.state().length) {
+      cqz = null;
+      store.update({ cqzRole: null });
+      pushCqz();
+    } else if (action === 'invite') ok = !!(await cqz?.invite());
+    else if (action === 'join' && typeof arg === 'string' && arg.length <= 2000) ok = (await cqz?.join(arg))?.ok === true;
+    else if (action === 'remove' && typeof arg === 'string' && arg.length <= 64) cqz?.remove(arg);
+    else if (action === 'signal' && typeof arg === 'string' && arg.length <= 64) ok = cqz?.selectSignalTarget(arg) === true;
+    else if (action === 'copy' && typeof arg === 'string' && arg.length <= 64) {
+      const invite = cqzState().pairs.find((pair) => pair.id === arg)?.invite;
+      if (invite) ok = await clipboard.writeText(invite).then(() => true, () => false);
+      else ok = false;
+    } else if (action === 'open-text' && cqz) openText();
+    else ok = false;
+    if (action === 'invite' || action === 'join') syncRoomFlags();
+    return { ...cqzState(), ...(ok ? {} : { error: true }) };
+  });
   // Linux evdev: the helper sends mouse counts instead of screen points while the overlays see the pointer.
   const relPoints = new RelPoints(Date.now);
   overlays.on('pointer', (at: { x: number; y: number }) => relPoints.pointerAt(at));
@@ -1159,9 +1283,9 @@ function start(): void {
       || !sameTagRgb(s.tagColorCustom, previous.tagColorCustom)
       || featureOn(s, 'roomText') !== featureOn(previous, 'roomText')
       || featureOn(s, 'roomVotes') !== featureOn(previous, 'roomVotes')
-    ) room.profileChanged();
+    ) { room.profileChanged(); cqz?.updateProfile(); }
     if (featureOn(s, 'rooms') !== featureOn(previous, 'rooms')) {
-      if (!featureOn(s, 'rooms')) room.leave();
+      if (!featureOn(s, 'rooms')) { room.leave(); cqz?.close(); }
       tray.setRoomsShown(featureOn(s, 'rooms'));
     }
     if (s.autoUpdateCheck !== previous.autoUpdateCheck) updater?.setAutoCheck(s.autoUpdateCheck);
@@ -1242,8 +1366,8 @@ function start(): void {
       : undefined,
     room: {
       state: roomState,
-      create: () => room.create(),
-      join: (t) => room.join(t),
+      create: () => cqz ? Promise.resolve() : room.create(),
+      join: (t) => cqz ? Promise.resolve({ ok: false, error: 'failed' }) : room.join(t),
       leave: () => room.leave(),
       mute: (peer, on) => room.muteMember(peer, on),
       clipboardCode,
@@ -1323,7 +1447,8 @@ function start(): void {
   syncRoomFlags();
   room.setInternetAllowed(settings.allowInternet);
   pushRoom();
-  if (settings.rejoinRoom && settings.lastRoomCode && featureOn(settings, 'rooms')) void room.join(settings.lastRoomCode);
+  if (settings.cqzRole) setCqzRole(settings.cqzRole);
+  else if (settings.rejoinRoom && settings.lastRoomCode && featureOn(settings, 'rooms')) void room.join(settings.lastRoomCode);
   if (IS_MAC) {
     // A menu bar app: open settings only when there is something to do, otherwise point at the menu bar icon.
     if (store.firstRun || !trusted()) openSettingsWindow();
@@ -1342,6 +1467,7 @@ function start(): void {
     quitting = true;
     event.preventDefault();
     updater?.stop(); // aborts a download and drops a check in flight; an install that is quitting the app is left alone
+    cqz?.close();
     room.quit(); // says bye, so the others see "left" instead of waiting for a timeout
     transfer.stop();
     stopWaitingForAccess();

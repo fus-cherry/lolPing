@@ -172,7 +172,7 @@ export class LanTransport extends EventEmitter implements Transport {
   }
 
   private readInterfaces(): void {
-    this.targets = broadcastAddresses();
+    this.targets = this.opts.broadcast === false ? [] : broadcastAddresses();
   }
 
   private setStatus(s: TransportStatus): void {

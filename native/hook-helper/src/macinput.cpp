@@ -1,7 +1,5 @@
 #include "macinput.h"
 
-#include <iterator>
-
 namespace lp::mac {
 namespace {
 
@@ -51,6 +49,13 @@ constexpr Modifier kMods[] = {
 
 bool isLeft(uint32_t vk) { return vk == 0xA0 || vk == 0xA2 || vk == 0xA4 || vk == 0x5B; }
 
+bool held(uint64_t flags, const Modifier& modifier) {
+  if ((flags & modifier.group) == 0) return false;
+  if ((flags & modifier.self) != 0) return true;
+  // Group down with no side bit at all (synthetic events): treat it as the left key.
+  return isLeft(modifier.vk) && (flags & modifier.other) == 0;
+}
+
 }  // namespace
 
 uint32_t keyCodeToVk(uint16_t keyCode) {
@@ -68,27 +73,21 @@ int vkToKeyCode(uint32_t vk) {
 }
 
 bool modifierHeld(uint64_t flags, uint32_t vk) {
-  for (const auto& m : kMods) {
-    if (m.vk != vk) continue;
-    if ((flags & m.group) == 0) return false;  // the group is up, whatever the device bits say
-    if ((flags & m.self) != 0) return true;
-    // Group down with no side bit at all (synthetic events): treat it as the left key.
-    return isLeft(vk) && (flags & m.other) == 0;
-  }
+  for (const auto& m : kMods) if (m.vk == vk) return held(flags, m);
   return false;
 }
 
-std::vector<KeyTransition> modifierTransitions(uint64_t oldFlags, uint64_t newFlags) {
-  std::vector<KeyTransition> ups;
-  std::vector<KeyTransition> downs;
-  for (const auto& m : kMods) {
-    const bool was = modifierHeld(oldFlags, m.vk);
-    const bool is = modifierHeld(newFlags, m.vk);
-    if (was && !is) ups.push_back({m.vk, false});
-    if (!was && is) downs.push_back({m.vk, true});
+ModifierTransitions modifierTransitions(uint64_t oldFlags, uint64_t newFlags) {
+  ModifierTransitions result;
+  // Release old modifiers before pressing new ones. The event tap should not allocate for this fixed-size batch.
+  for (bool down : {false, true}) {
+    for (const auto& m : kMods) {
+      const bool was = held(oldFlags, m);
+      const bool is = held(newFlags, m);
+      if (was != is && is == down) result.keys[result.count++] = {m.vk, down};
+    }
   }
-  ups.insert(ups.end(), std::make_move_iterator(downs.begin()), std::make_move_iterator(downs.end()));
-  return ups;
+  return result;
 }
 
 }  // namespace lp::mac

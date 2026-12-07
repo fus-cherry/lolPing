@@ -6,6 +6,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { featureOn } from '../../../shared/features';
 import type { Strings } from '../../../shared/i18n';
+import type { CqzAction, CqzState } from '../../../shared/lanRecipients';
 import { hotkeyParts, vkLabel } from '../../../shared/keys';
 import type { RoomMember, RoomState } from '../../../shared/room';
 import { TAG_COLORS, readableTagRgb, tagColorCss, tagHex, tagRgbFromHex } from '../../../shared/roomColors';
@@ -170,12 +171,90 @@ function InRoom({ room, allowInternet }: { room: RoomState; allowInternet: boole
   );
 }
 
+function CqzCard({ state }: { state: CqzState }) {
+  const t = useText();
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const run = async (action: CqzAction, arg?: string) => {
+    if (busy) return;
+    setBusy(true);
+    setError(false);
+    try {
+      const next = await api.cqz(action, arg);
+      setError(next.error === true);
+      if (action === 'join' && !next.error) setCode('');
+    } catch {
+      setError(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <div className="card roomJoin">
+        <span className="icon"><PeopleCommunity24Regular /></span>
+        <div className="lbl">{t.cqzTitle}</div>
+        <div className="ctl">
+          <Button disabled={busy || state.pairs.length > 0} appearance={state.role === 'host' ? 'primary' : 'secondary'}
+            onClick={() => void run('host')}>{t.cqzHost}</Button>
+          <Button disabled={busy || state.pairs.length > 0} appearance={state.role === 'guest' ? 'primary' : 'secondary'}
+            onClick={() => void run('guest')}>{t.cqzGuest}</Button>
+          {state.role ? <Button disabled={busy || state.pairs.length > 0} onClick={() => void run('exit')}>{t.cqzExit}</Button> : null}
+        </div>
+        {state.role === 'host' ? (
+          <Button disabled={busy || state.pairs.length >= 16} onClick={() => void run('invite')}>{t.cqzInvite}</Button>
+        ) : null}
+        {state.role === 'guest' && state.pairs.length === 0 ? (
+          <div className="ctl">
+            <Input value={code} placeholder="CQZ-XXXXX-XXXXX" onChange={(_, d) => setCode(d.value)}
+              onKeyDown={(event) => { if (event.key === 'Enter' && code.trim()) void run('join', code); }} />
+            <Button disabled={busy || !code.trim()} onClick={() => void run('join', code)}>{t.roomJoin}</Button>
+          </div>
+        ) : null}
+        {state.pairs.some((p) => p.online) ? (
+          <Button disabled={busy} onClick={() => void run('open-text')}>{t.cqzChat}</Button>
+        ) : null}
+        {error ? <div className="roomError" role="alert">{t.cqzError}</div> : null}
+      </div>
+      {state.pairs.map((pair) => (
+        <div className="card" key={pair.id}>
+          <div className="lbl">
+            {pair.name ?? t.cqzWaiting}
+            {pair.name && state.pairs.filter((p) => p.name === pair.name).length > 1 ? ` · ${pair.id.slice(0, 8)}` : ''}
+            {pair.signals ? <span className="desc">{t.cqzSignalTarget}</span> : null}
+            <span className="desc">{pair.online ? t.roomPath.lan : t.roomPath.connecting}</span>
+            {pair.invite && !pair.name ? <span className="roomCode">{pair.invite}</span> : null}
+          </div>
+          <div className="ctl">
+            {pair.invite && !pair.name
+              ? <Button disabled={busy} onClick={() => void run('copy', pair.id)}>{t.roomCopy}</Button>
+              : null}
+            {state.role === 'host' && pair.online && state.pairs.length > 1 && !pair.signals
+              ? <Button disabled={busy} onClick={() => void run('signal', pair.id)}>{t.cqzUseForSignals}</Button>
+              : null}
+            <Button disabled={busy} onClick={() => void run('remove', pair.id)}>{t.roomLeave}</Button>
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}
+
 const textStyleLabel = (t: Strings, style: RoomTextStyle): string =>
   style === 'danmaku' ? t.roomTextStyleDanmaku : t.roomTextStyleSpot;
 
 export function RoomSection({ settings: s, update, lengthUnit }: { settings: Settings; update: Update; lengthUnit: string }) {
   const t = useText();
   const room = useRoomState();
+  const [cqz, setCqz] = useState<CqzState | null>(null);
+  useEffect(() => {
+    let live = true;
+    let changed = false;
+    const unlisten = api.onCqz((state) => { changed = true; if (live) setCqz(state); });
+    void api.cqz('get').then((state) => { if (live && !changed) setCqz(state); }).catch(() => {});
+    return () => { live = false; unlisten(); };
+  }, []);
   const [textKeyError, setTextKeyError] = useState<string | null>(null);
   const [panelKeyError, setPanelKeyError] = useState<string | null>(null);
   if (!room) return null;
@@ -206,7 +285,8 @@ export function RoomSection({ settings: s, update, lengthUnit }: { settings: Set
           </label>
         </div>
       </SettingRow>
-      {room.phase === 'idle' ? <JoinCard /> : <InRoom room={room} allowInternet={s.allowInternet} />}
+      {cqz && (cqz.role !== null || room.phase === 'idle') ? <CqzCard state={cqz} /> : null}
+      {!cqz?.role ? (room.phase === 'idle' ? <JoinCard /> : <InRoom room={room} allowInternet={s.allowInternet} />) : null}
       <SwitchRow icon={<SpeakerMute24Regular />} title={t.roomMute} description={t.roomMuteDesc}
         checked={s.roomMuted} onChange={(v) => void update({ roomMuted: v })} />
       <SettingRow icon={<TopSpeed24Regular />} title={t.roomLimit} description={t.roomLimitDesc} dim={s.roomMuted}>
@@ -216,8 +296,10 @@ export function RoomSection({ settings: s, update, lengthUnit }: { settings: Set
       </SettingRow>
       <SwitchRow icon={<Image24Regular />} title={t.friendEmotes} description={t.friendEmotesDesc}
         checked={s.friendEmotes} onChange={(v) => void update({ friendEmotes: v })} />
-      <SwitchRow icon={<Globe24Regular />} title={t.roomInternet} description={t.roomInternetDesc}
-        checked={s.allowInternet} onChange={(v) => void update({ allowInternet: v })} />
+      {!cqz?.role ? (
+        <SwitchRow icon={<Globe24Regular />} title={t.roomInternet} description={t.roomInternetDesc}
+          checked={s.allowInternet} onChange={(v) => void update({ allowInternet: v })} />
+      ) : null}
       {featureOn(s, 'roomText') ? (
         <>
           <SettingRow icon={<Chat24Regular />} title={t.roomTextStyle} description={t.roomTextStyleDesc}>

@@ -4,6 +4,10 @@ import { MAX_TEXT } from '../../shared/roomProtocol';
 const input = document.getElementById('message') as HTMLInputElement;
 const count = document.getElementById('count') as HTMLElement;
 const hint = document.getElementById('hint') as HTMLElement;
+const recipients = document.getElementById('recipients') as HTMLFieldSetElement;
+const list = document.getElementById('recipient-list') as HTMLElement;
+let selected: string[] = [];
+let all: HTMLInputElement | null = null;
 /** The counter shows in the last 20 code points. */
 const COUNT_FROM = MAX_TEXT - 20;
 let words: TextBoxText | null = null;
@@ -31,7 +35,7 @@ async function send(): Promise<void> {
   sending = true;
   let answer: TextAnswer;
   try {
-    answer = await window.textApi.submit(input.value);
+    answer = await window.textApi.submit(input.value, all?.checked ? 'all' : selected);
   } catch (error) {
     sending = false;
     throw error;
@@ -41,6 +45,7 @@ async function send(): Promise<void> {
   sending = false;
   if (answer === 'unknown') showHint(words?.unknown ?? '', true);
   else if (answer === 'votesOff') showHint(words?.votesOff ?? '', true);
+  else if (answer === 'recipientChanged') showHint(words?.recipientChanged ?? '', true);
 }
 
 // While an input method is composing, the box holds a draft: cutting it would break the composition, and Enter confirms it.
@@ -57,7 +62,7 @@ input.addEventListener('keydown', (event) => {
   } else if (event.key === 'Escape') {
     event.preventDefault();
     window.textApi.cancel();
-  } else if (event.key === 'Tab') {
+  } else if (event.key === 'Tab' && recipients.hidden) {
     event.preventDefault(); // focus leaving the box would leave Enter and Esc with nothing to hear them
   }
 });
@@ -67,5 +72,43 @@ void window.textApi.strings().then((t) => {
   words = t;
   input.placeholder = t.placeholder;
   showHint(t.hint, false);
+  if (!t.recipients) return;
+  const legend = document.getElementById('recipient-label');
+  if (legend) legend.textContent = t.recipients.label;
+  recipients.hidden = false;
+  input.disabled = true;
+  const checks: { id: string; check: HTMLInputElement }[] = [];
+  const checkbox = (name: string, change: () => void): HTMLInputElement => {
+    const label = document.createElement('label');
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    label.append(check, document.createTextNode(name));
+    list.append(label);
+    check.addEventListener('change', change);
+    return check;
+  };
+  const refresh = () => {
+    selected = checks.filter(({ check }) => check.checked).map(({ id }) => id);
+    input.disabled = selected.length === 0;
+    if (all) {
+      all.checked = selected.length === checks.length;
+      all.indeterminate = selected.length > 0 && !all.checked;
+    }
+  };
+  all = checkbox(t.recipients.all, () => {
+    for (const entry of checks) entry.check.checked = all?.checked === true;
+    refresh();
+  });
+  for (const { id, name } of t.recipients.options) {
+    const suffix = t.recipients.options.filter((p) => p.name === name).length > 1 ? ` · ${id.slice(0, 8)}` : '';
+    checks.push({ id, check: checkbox(name + suffix, refresh) });
+  }
+  all.focus();
 });
-requestAnimationFrame(() => input.focus());
+recipients.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    window.textApi.cancel();
+  }
+});
+requestAnimationFrame(() => { if (recipients.hidden) input.focus(); });

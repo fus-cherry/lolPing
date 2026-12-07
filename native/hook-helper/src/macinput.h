@@ -1,6 +1,7 @@
 #pragma once
+#include <array>
+#include <cstddef>
 #include <cstdint>
-#include <vector>
 
 // Pure translation logic for the macOS hook layer. No Apple headers, so it is unit-tested on every platform.
 namespace lp::mac {
@@ -26,6 +27,16 @@ bool modifierHeld(uint64_t flags, uint32_t vk);
 
 // The modifier key-ups, then key-downs, that turn the state in `oldFlags` into the state in `newFlags`.
 // Option → VK_LMENU/VK_RMENU, Control → VK_LCONTROL/VK_RCONTROL, Shift → VK_LSHIFT/VK_RSHIFT, Command → VK_LWIN/VK_RWIN.
-std::vector<KeyTransition> modifierTransitions(uint64_t oldFlags, uint64_t newFlags);
+struct ModifierTransitions {
+  std::array<KeyTransition, 8> keys{};
+  std::size_t count = 0;
+  const KeyTransition* begin() const { return keys.data(); }
+  const KeyTransition* end() const { return keys.data() + count; }
+  std::size_t size() const { return count; }
+  bool empty() const { return count == 0; }
+  const KeyTransition& operator[](std::size_t index) const { return keys[index]; }
+};
+
+ModifierTransitions modifierTransitions(uint64_t oldFlags, uint64_t newFlags);
 
 }  // namespace lp::mac

@@ -16,6 +16,7 @@ import '../shared/emoteFx.css';
 import { EmoteStage } from './emoteStage';
 import { GlowStage } from './glowFx';
 import { IdleWatch } from './idleWatch';
+import { latestFrame } from './latestFrame';
 import { spawnPing } from './pingFx';
 import { SoundBank } from './soundBank';
 import { showToast } from './toast';
@@ -140,13 +141,24 @@ function emote(owner: string, art: EmoteArt, x: number, y: number, tag?: PingTag
 
 const wheelOf = (p: { wheel?: WheelKind }): Wheel => (p.wheel === 'emote' ? emoteWheel : pingWheel);
 
+type WheelSample = { x: number; y: number; wheel?: WheelKind };
+const wheelFrame = navigator.platform.startsWith('Mac') ? latestFrame<WheelSample>(
+  (draw) => requestAnimationFrame(draw), (handle) => cancelAnimationFrame(handle),
+  (p) => wheelOf(p).move(p.x, p.y),
+) : null;
+
 window.overlay.on('overlay:settings', applySettings);
 window.overlay.on('wheel:open', (p) => {
+  wheelFrame?.reset();
   if (p.wheel !== 'emote') dressWheel(p.wheel === 'ask');
   wheelOf(p).open(p.x, p.y);
 });
-window.overlay.on('wheel:move', (p) => wheelOf(p).move(p.x, p.y));
+window.overlay.on('wheel:move', (p) => {
+  if (wheelFrame) wheelFrame.move(p);
+  else wheelOf(p).move(p.x, p.y);
+});
 window.overlay.on('wheel:release', (p) => {
+  wheelFrame?.reset(); // The release position, not the last painted hover, chooses the slice.
   const chosen = wheelOf(p).release(p.x, p.y);
   if (!chosen) return;
   if (p.wheel === 'emote') {
@@ -163,6 +175,7 @@ window.overlay.on('wheel:release', (p) => {
   }
 });
 window.overlay.on('wheel:cancel', () => {
+  wheelFrame?.reset();
   pingWheel.cancel();
   emoteWheel.cancel();
 });

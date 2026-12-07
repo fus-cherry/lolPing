@@ -41,7 +41,7 @@ The helper stays one C++ program. `decision.cpp`, `commands`, `json`, `output`, 
 ### 2.2 Keys
 
 - `macinput` maps macOS key codes to the Windows virtual-key codes used everywhere else (letters, digits, F1–F20, arrows, navigation keys, punctuation, keypad). Settings, protocol and the UI keep using VKs.
-- Modifiers arrive as `kCGEventFlagsChanged`. The device-dependent flag bits tell left from right, and `macinput::modifierTransitions(oldFlags, newFlags)` turns a flag change into VK key-downs and key-ups: Option → `VK_LMENU`/`VK_RMENU`, Control → `VK_LCONTROL`/`VK_RCONTROL`, Shift → `VK_LSHIFT`/`VK_RSHIFT`, Command → `VK_LWIN`/`VK_RWIN`. So the Win bit in `toggleMods` means Command on Mac.
+- Modifiers arrive as `kCGEventFlagsChanged`. The device-dependent flag bits tell left from right, and `macinput::modifierTransitions(oldFlags, newFlags)` turns a flag change into VK key-downs and key-ups: Option → `VK_LMENU`/`VK_RMENU`, Control → `VK_LCONTROL`/`VK_RCONTROL`, Shift → `VK_LSHIFT`/`VK_RSHIFT`, Command → `VK_LWIN`/`VK_RWIN`. So the Win bit in `toggleMods` means Command on Mac. Transitions use a fixed-capacity batch, with releases before presses, so changes do not allocate on the event-tap thread.
 - A double tap of the ask key (Command on the Mac) is plain key-down and key-up logic in `Decision`, fed by those flag transitions. Nothing is swallowed on macOS, so the second tap needs no mask key.
 - **Secure Event Input** (password fields) hides keyboard events from taps. Every mouse event also carries the modifier flags, so the helper runs `modifierTransitions` on them too before handing the mouse event to `Decision`. Option + drag keeps working.
 - The Alt/Win "mask key" injection is Windows-only; the Mac layer drops `kMaskVk` injections.
@@ -52,6 +52,8 @@ The helper stays one C++ program. `decision.cpp`, `commands`, `json`, `output`, 
 - `LeftMouseDragged`/`RightMouseDragged`/`OtherMouseDragged` are fed to `Decision` as moves and always pass through, like moves on Windows. Swallowing them during a gesture froze the cursor on a real Mac. The app underneath does receive drags whose press it never saw, which apps ignore.
 - Mouse 4/5 are `OtherMouseDown` with button numbers 3 and 4.
 - `ScrollWheel` is in the tap's mask and fed to `Decision` as a scroll at the event's location. It is never swallowed. It is reported only while the teammate's stale watch is on, at most one per 100 ms.
+
+- Wheel hover samples are drawn at most once per display frame. Release still uses its own coordinates; cancel or a new wheel discards queued hover samples.
 
 ### 2.4 Permission
 

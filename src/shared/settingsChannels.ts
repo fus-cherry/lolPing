@@ -22,6 +22,8 @@ export const SETTINGS_CH = {
   appList: 'app:appList',
   openAccessibility: 'app:openAccessibility',
   linuxSetup: 'app:linuxSetup',
+  cqz: 'cqz:action',
+  cqzChanged: 'cqz:state',
   roomGet: 'room:get',
   roomChanged: 'room:state',
   roomCreate: 'room:create',

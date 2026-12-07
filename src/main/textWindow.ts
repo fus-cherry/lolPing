@@ -6,13 +6,15 @@ import { IS_MAC, loadPage, pageUrl, preloadPath } from './paths';
 /** The box's size in DIPs. */
 const WIDTH = 420;
 const HEIGHT = 64;
+const CHOOSE_HEIGHT = 216;
+type Recipients = readonly string[] | 'all';
 /** If the box has no keyboard focus by then (another app held it, or the page never loaded), it closes instead of sitting there. */
 const FOCUS_WAIT_MS = 2000;
 
 let win: BrowserWindow | null = null;
 let at: Point = { x: 0, y: 0 };
 let text: TextBoxText | null = null;
-let submit: ((raw: string, at: Point) => TextAnswer) | null = null;
+let submit: ((raw: string, at: Point, selected: Recipients) => TextAnswer) | null = null;
 const goneListeners: Array<() => void> = [];
 
 export function onTextWindowGone(cb: () => void): void {
@@ -29,11 +31,14 @@ export function closeTextWindow(): void {
 }
 
 /** `onSubmit` answers what the box typed: 'sent' closes it, anything else keeps it open with that hint. */
-export function registerTextWindow(onSubmit: (raw: string, at: Point) => TextAnswer): void {
+export function registerTextWindow(onSubmit: (raw: string, at: Point, selected: Recipients) => TextAnswer): void {
   submit = onSubmit;
-  ipcMain.handle(TEXT_CH.submit, (event, raw: unknown): TextAnswer => {
+  ipcMain.handle(TEXT_CH.submit, (event, raw: unknown, selection: unknown): TextAnswer => {
     if (win?.webContents !== event.sender || typeof raw !== 'string' || !submit) return 'unknown';
-    const answer = submit(raw, at);
+    if (selection != null && selection !== 'all' && (!Array.isArray(selection) || selection.length > 16 ||
+      !selection.every((v: unknown) => typeof v === 'string' && v.length <= 64))) return 'recipientChanged';
+    const selected: Recipients = selection === 'all' ? selection : Array.isArray(selection) ? selection : [];
+    const answer = submit(raw, at, selected);
     if (answer === 'sent') win.close();
     return answer;
   });
@@ -52,11 +57,12 @@ export function openTextWindow(point: Point, strings: TextBoxText): void {
   }
   at = point;
   text = strings;
-  const spot = placeInside(point, { width: WIDTH, height: HEIGHT }, screen.getDisplayNearestPoint(point).workArea);
+  const height = strings.recipients ? CHOOSE_HEIGHT : HEIGHT;
+  const spot = placeInside(point, { width: WIDTH, height }, screen.getDisplayNearestPoint(point).workArea);
   const w = new BrowserWindow({
     ...spot,
     width: WIDTH,
-    height: HEIGHT,
+    height,
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
