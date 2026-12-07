@@ -1,7 +1,7 @@
 export type RoomPhase = 'open' | 'paused' | 'closed' | 'archived';
 export type MemberPhase = 'online' | 'offline';
 export type RequestPhase = 'pending' | 'approved' | 'rejected' | 'expired' | 'withdrawn';
-export type DeskRoom = { id: string; name: string; phase: RoomPhase; epoch: number; pinned: boolean; muted: boolean };
+export type DeskRoom = { id: string; name: string; phase: RoomPhase; epoch: number; pinned: boolean; muted: boolean; onlyTasks?: boolean };
 export type DeskMember = { id: string; roomId: string; name: string; phase: MemberPhase; session: string };
 export type DeskRequest = { id: string; roomId: string; actorId: string; name: string; roomEpoch: number; phase: RequestPhase; expires: number };
 export type DeskInbox =
@@ -22,9 +22,9 @@ export type CqzGuestView = {
   roomName: string; hostName: string; error: string | null; prompts?: CqzPrompt[];
   history: { id: string; text: string; direction: 'in' | 'out'; state: 'waiting' | 'delivered' | 'unconfirmed' }[];
 };
-export type CqzDeskNavigation = { id: string; view: 'rooms' | 'inbox'; roomId?: string; compose?: boolean };
+export type CqzDeskNavigation = { id: string; view: 'rooms' | 'inbox'; roomId?: string; compose?: boolean; create?: boolean; eventId?: string };
 export type CqzDeskState =
-  | { role: 'host'; network: 'starting' | 'online' | 'unavailable' | 'disabled'; rooms: DeskRoom[]; members: DeskMember[]; inbox: DeskInbox[]; sends: CqzDispatch[]; navigation?: CqzDeskNavigation; focusMode?: boolean; prompts?: CqzPrompt[]; signalTargets?: Record<string, string>; signalSummary?: Record<string, number> }
+  | { role: 'host'; network: 'starting' | 'online' | 'unavailable' | 'disabled'; rooms: DeskRoom[]; lastRoomId?: string; keepHistory?: boolean; members: DeskMember[]; inbox: DeskInbox[]; sends: CqzDispatch[]; navigation?: CqzDeskNavigation; focusMode?: boolean; prompts?: CqzPrompt[]; signalTargets?: Record<string, string>; signalSummary?: Record<string, number> }
   | { role: 'guest'; guest: CqzGuestView; navigation?: CqzDeskNavigation };
 export type CqzDeskReply = { ok: boolean; error?: string; invite?: string; qr?: string; roomId?: string; results?: Record<string, boolean>; draft?: { id: string; audience: DeskAudience } };
 export interface CqzDeskApi {

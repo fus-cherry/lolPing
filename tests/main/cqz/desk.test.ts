@@ -94,3 +94,48 @@ it('bulk pause does not disconnect members or touch unselected rooms', () => {
   expect(ok(desk.target(desk.audience(back.id)!, []))).toEqual([c]);
   expect(desk.snapshot().rooms.find((r) => r.id === back.id)?.phase).toBe('open');
 });
+
+it('deletes only a confirmed matching archive, including its history and members', () => {
+  const desk = new CqzDesk();
+  const a = desk.create('前台'), b = desk.create('仓库');
+  if (!a.ok || !b.ok) throw new Error('setup');
+  for (const r of [a.value, b.value]) {
+    const req = desk.request(r.id, 'same-actor', '测试');
+    if (!req.ok) throw new Error('request');
+    const m = desk.decide(r.id, r.epoch, req.value.id, true);
+    if (!m.ok || !m.value) throw new Error('member');
+    expect(desk.receive(r.id, m.value.id, m.value.session, 1, r.name).ok).toBe(true);
+  }
+  expect(desk.deleteArchived(a.value.id, a.value.epoch)).toBe(false);
+  expect(desk.phase(a.value.id, 'closed').ok).toBe(true);
+  const archive = desk.phase(a.value.id, 'archived');
+  if (!archive.ok) throw new Error('archive');
+  expect(desk.history().inbox.map((x) => x.roomId)).toContain(a.value.id);
+  expect(desk.deleteArchived(a.value.id, archive.value.epoch - 1)).toBe(false);
+  expect(desk.deleteArchived(a.value.id, archive.value.epoch)).toBe(true);
+  expect(desk.deleteArchived(a.value.id, archive.value.epoch)).toBe(false);
+  const after = desk.snapshot();
+  expect(after.rooms.map((r) => r.id)).toEqual([b.value.id]);
+  expect(after.members.map((m) => m.roomId)).toEqual([b.value.id]);
+  expect(after.inbox.every((e) => e.roomId === b.value.id)).toBe(true);
+});
+
+it('keeps per-room alert policy independent of access, and manual moves inside the pin group', () => {
+  const d = new CqzDesk();
+  const a = d.create('前台'), b = d.create('仓库'), c = d.create('收货');
+  if (!a.ok || !b.ok || !c.ok) throw new Error('create rooms');
+  expect(d.bulk([a.value.id, c.value.id], 'pin')).toEqual({ [a.value.id]: true, [c.value.id]: true });
+  expect(d.move(c.value.id, b.value.id, -1)).toBe(false);
+  expect(d.move(c.value.id, a.value.id, -1)).toBe(true);
+  expect(d.alerts(c.value.id, 'tasks')).toBe(true);
+  expect(d.alerts(b.value.id, 'mute')).toBe(true);
+  expect(d.request(c.value.id, 'task-guest', 'Test').ok).toBe(true);
+  expect(d.request(b.value.id, 'muted-guest', 'Test').ok).toBe(true);
+  const restored = new CqzDesk();
+  restored.restoreRooms(d.history().rooms);
+  expect(restored.snapshot().rooms).toMatchObject([
+    { id: c.value.id, pinned: true, onlyTasks: true, phase: 'open' },
+    { id: b.value.id, pinned: false, muted: true, phase: 'open' },
+    { id: a.value.id, pinned: true, muted: false, phase: 'open' },
+  ]);
+});

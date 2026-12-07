@@ -60,7 +60,7 @@ export class CqzRuntime extends EventEmitter {
       this.host.on('connectionError', () => { this.network = 'unavailable'; this.emit('state'); });
       this.host.on('signal', (p: CqzReceivedSignal) => {
         const room = this.desk.snapshot().rooms.find((r) => r.id === p.roomId);
-        if (!room || room.muted) return;
+        if (!room || room.muted || room.onlyTasks) return;
         if (!this.focusing && p.roomId === this.roomFocus) this.emit('signal', p);
         else {
           this.unseenSignals.set(p.roomId, Math.min(99, (this.unseenSignals.get(p.roomId) ?? 0) + 1));
@@ -71,8 +71,8 @@ export class CqzRuntime extends EventEmitter {
         }
       });
       this.host.on('message', (m: { roomId: string }) => {
-        if (m.roomId === this.roomFocus && !this.focusing &&
-          !this.desk.snapshot().rooms.find((r) => r.id === m.roomId)?.muted) this.emit('message', m);
+        const room = this.desk.snapshot().rooms.find((r) => r.id === m.roomId);
+        if (m.roomId === this.roomFocus && !this.focusing && room && !room.muted && !room.onlyTasks) this.emit('message', m);
       });
       this.host.on('state', () => { this.deferSave(); this.emit('state'); });
     } else {
@@ -87,7 +87,7 @@ export class CqzRuntime extends EventEmitter {
 
   snapshot(): CqzDeskState {
     if (this.guest) return { role: 'guest', guest: this.guest.snapshot(), navigation: this.navigation };
-    return { role: 'host', network: this.network, ...this.desk.snapshot(), sends: this.host?.snapshotDispatches() ?? [], prompts: this.host?.prompts.values(), navigation: this.navigation, focusMode: this.focusing,
+    return { role: 'host', network: this.network, ...this.desk.snapshot(), lastRoomId: this.roomFocus, keepHistory: this.keepHistory, sends: this.host?.snapshotDispatches() ?? [], prompts: this.host?.prompts.values(), navigation: this.navigation, focusMode: this.focusing,
       signalTargets: Object.fromEntries([...this.selectedSignals].map(([id, peer]) => [id, peer.id])),
       signalSummary: Object.fromEntries(this.unseenSignals) };
   }
@@ -102,6 +102,8 @@ export class CqzRuntime extends EventEmitter {
       if (!record(data) || !record(data.state)) throw new Error('CQZ storage schema');
       this.keepHistory = data.keepHistory !== false;
       this.desk.restoreRooms(data.state.rooms);
+      const lastRoom = one(data.lastRoomId);
+      if (lastRoom && this.desk.snapshot().rooms.some((r) => r.id === lastRoom)) this.roomFocus = lastRoom;
       this.desk.restoreHistory(data.state.members, this.keepHistory ? data.state.inbox : []);
       this.host.restoreCredentials(data.credentials);
     } catch (e) {
@@ -150,8 +152,8 @@ export class CqzRuntime extends EventEmitter {
     return this.updateListener();
   }
 
-  navigate(view: 'rooms' | 'inbox', roomId?: string, compose = false): void {
-    this.navigation = { id: randomUUID(), view, roomId, compose };
+  navigate(view: 'rooms' | 'inbox', roomId?: string, compose = false, detail?: { create?: boolean; eventId?: string }): void {
+    this.navigation = { id: randomUUID(), view, roomId, compose, ...detail };
     this.emit('state');
   }
 
@@ -216,9 +218,10 @@ export class CqzRuntime extends EventEmitter {
     switch (action) {
       case 'focusRoom': {
         if (room && !this.desk.snapshot().rooms.some((r) => r.id === room)) return response(false);
-        if (this.roomFocus !== room) {
+        if (room && this.roomFocus !== room) {
           this.roomFocus = room;
           this.unseenSignals.delete(room);
+          this.deferSave();
           this.emit('state');
         }
         return { ok: true };
@@ -233,10 +236,18 @@ export class CqzRuntime extends EventEmitter {
       case 'retryNetwork': if (this.network === 'unavailable') await this.updateListener(); return response(this.network === 'online');
       case 'create': {
         const result = this.desk.create(one(a.name));
-        const template = one(a.template);
-        if (result.ok && template && this.desk.snapshot().rooms.some((r) => r.id === template && r.muted))
-          this.desk.bulk([result.value.id], 'mute');
+        const template = this.desk.snapshot().rooms.find((r) => r.id === one(a.template) && r.phase !== 'archived');
+        if (result.ok && template) this.desk.alerts(result.value.id, template.muted ? 'mute' : template.onlyTasks ? 'tasks' : 'all');
         return result.ok ? { ok: true, roomId: result.value.id } : { ok: false, error: result.error };
+      }
+      case 'roomAlerts': {
+        const mode = a.mode;
+        return response((mode === 'all' || mode === 'tasks' || mode === 'mute') && this.desk.alerts(room, mode));
+      }
+      case 'moveRoom': {
+        const direction = a.direction;
+        return response((direction === -1 || direction === 1) &&
+          this.desk.move(room, one(a.neighborId), direction), 'roomOrderChanged');
       }
       case 'rename': {
         const result = this.desk.rename(room, one(a.name));
@@ -247,6 +258,16 @@ export class CqzRuntime extends EventEmitter {
         if (phase !== 'open' && phase !== 'paused' && phase !== 'closed' && phase !== 'archived') return response(false);
         // Closing and archiving are only available from an explicit confirmation in the host UI.
         return response(h.phase(room, phase as RoomPhase));
+      }
+      case 'deleteArchived': {
+        if (typeof a.epoch !== 'number' || !h.deleteArchived(room, a.epoch)) return response(false, 'requestChanged');
+        for (const [id, ticket] of this.drafts) if (ticket.audience.roomId === room) this.drafts.delete(id);
+        this.selectedSignals.delete(room);
+        this.unseenSignals.delete(room);
+        if (this.roomFocus === room) this.roomFocus = '';
+        this.deferSave();
+        this.emit('state');
+        return { ok: true };
       }
       case 'focusMode': if (typeof a.on !== 'boolean') return response(false); this.focusMode(a.on); return { ok: true };
       case 'viewInvite':
@@ -326,6 +347,7 @@ export class CqzRuntime extends EventEmitter {
         if (typeof a.on !== 'boolean') return response(false);
         this.keepHistory = a.on;
         this.deferSave();
+        this.emit('state');
         return { ok: true };
       case 'task': return response(typeof a.on === 'boolean' && this.desk.setTask(eventId, a.on));
       case 'bulkRead': {
@@ -424,7 +446,7 @@ export class CqzRuntime extends EventEmitter {
     // Authenticated storage and application metadata share one atomic commit.
     const state = this.desk.history();
     if (!this.keepHistory) state.inbox = [];
-    const json = JSON.stringify({ state, credentials: this.host.credentials(), keepHistory: this.keepHistory });
+    const json = JSON.stringify({ state, credentials: this.host.credentials(), keepHistory: this.keepHistory, lastRoomId: this.roomFocus });
     if (json === this.lastRooms) return;
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
     const path = join(this.dir, 'cqz-desk-v2.sec');

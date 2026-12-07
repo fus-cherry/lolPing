@@ -146,3 +146,40 @@ it('keeps newer text if a prior direct send finishes after more typing', async (
     root.remove();
   }
 });
+
+it('restores the last room, scopes failed delivery retries, and requires archive deletion confirmation', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = document.createElement('div'); document.body.append(root);
+  const ui = createRoot(root);
+  const desk = new CqzDesk();
+  const front = good(desk.create('前台'));
+  const back = good(desk.create('仓库'));
+  good(desk.phase(back.id, 'closed'));
+  const archived = good(desk.phase(back.id, 'archived'));
+  const command = vi.fn(async (): Promise<CqzDeskReply> => ({ ok: true }));
+  const api: CqzDeskApi = { command, state: async () => null, onState: () => () => {} };
+  const state: CqzDeskState = { role: 'host', network: 'online', ...desk.snapshot(), lastRoomId: back.id,
+    sends: [{ id: 'different-room-delivery', roomId: front.id, text: '只重试前台消息',
+      recipients: { A: 'unconfirmed', B: 'delivered' } }] };
+  try {
+    await act(async () => ui.render(createElement(Desk, { state, api, zh: true })));
+    expect(root.querySelector('[aria-current="page"]')?.textContent).toContain('仓库');
+    await act(async () => pick(root, '删除已归档房间').click());
+    const dialog = root.querySelector<HTMLElement>('[role="alertdialog"]')!;
+    expect(dialog.textContent).toContain('仓库');
+    expect(command).not.toHaveBeenCalledWith('deleteArchived', expect.anything());
+    await act(async () => pick(dialog, '取消').click());
+    expect(command).not.toHaveBeenCalledWith('deleteArchived', expect.anything());
+    await act(async () => pick(root, '删除已归档房间').click());
+    await act(async () => pick(root.querySelector<HTMLElement>('[role="alertdialog"]')!, '确认').click());
+    expect(command).toHaveBeenCalledWith('deleteArchived', { roomId: back.id, epoch: archived.epoch });
+    const inbox = [...root.querySelectorAll('button')].find((button) => button.textContent?.startsWith('收件台'))!;
+    await act(async () => inbox.click());
+    expect(root.textContent).toContain('前台 · 发送未确认');
+    await act(async () => pick(root, '仅重试未确认对象').click());
+    expect(command).toHaveBeenCalledWith('retryMessage', { roomId: front.id, messageId: 'different-room-delivery' });
+  } finally {
+    await act(async () => ui.unmount());
+    root.remove();
+  }
+});

@@ -68,6 +68,17 @@ export class CqzPrompts {
     }
   }
 
+  forgetRoom(roomId: string): void {
+    let changed = false;
+    for (const [id, entry] of this.rows) {
+      if (entry.row.roomId !== roomId) continue;
+      clearTimeout(entry.timer);
+      this.rows.delete(id);
+      changed = true;
+    }
+    if (changed) this.onChange();
+  }
+
   clear(): void {
     for (const p of this.rows.values()) clearTimeout(p.timer);
     this.rows.clear();

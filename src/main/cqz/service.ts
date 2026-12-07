@@ -204,6 +204,20 @@ export class CqzHost extends EventEmitter {
     return enqueued;
   }
 
+  deleteArchived(roomId: string, epoch: number): boolean {
+    if (!this.desk.deleteArchived(roomId, epoch)) return false;
+    for (const [id, dispatch] of this.dispatches) {
+      if (dispatch.roomId !== roomId) continue;
+      this.dispatches.delete(id);
+      this.sendAttempts.delete(id);
+      clearTimeout(this.expiryTimers.get(id));
+      this.expiryTimers.delete(id);
+    }
+    this.prompts.forgetRoom(roomId);
+    this.emit('state');
+    return true;
+  }
+
   snapshotDispatches(): Dispatch[] {
     return [...this.dispatches.values()].map((t) => ({ ...t, recipients: { ...t.recipients } }));
   }

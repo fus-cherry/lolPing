@@ -16,3 +16,6 @@ Run `npm run typecheck`, `npm test`, and `npm run build`. The focused suite is `
 On physical Macs, also verify permission refused/restored (launch from Finder), Bonjour and the IP fallback, reconnect after network changes, shortcut/IME focus, cold starts, non-current-room OS notification and no-WAN operation. Compile success alone does not satisfy these gates.
 
 For the native Electron offscreen UI/TLS gate on macOS, run `node tools/cqz-electron-qa/run.mjs` before creating installers. It uses private temporary profiles and leaves the desktop windows hidden; it is separate from Finder and physical multi-device acceptance.
+
+## Host organization
+Rooms can be pinned and reordered within pinned or unpinned groups. The last room is restored from local host storage. Archived rooms keep their local data until explicitly deleted, and deletion is restricted to the selected archive. Rooms support normal alerts, action requests only, or mute; alert preferences do not alter permissions or message delivery. The Inbox can filter by room and event type; unconfirmed deliveries remain visible there and retry only the original eligible recipients. Guest status and name/short-ID filters are scoped to the selected room.

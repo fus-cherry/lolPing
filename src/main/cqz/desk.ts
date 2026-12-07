@@ -27,7 +27,7 @@ export class CqzDesk extends EventEmitter {
         typeof r.name !== 'string' || !this.checkName(r.name).ok || !['open', 'paused', 'closed', 'archived'].includes(r.phase) ||
         !Number.isSafeInteger(r.epoch) || r.epoch < 1 || this.rooms.has(r.id)) continue;
       const phase = (r.phase === 'open' || r.phase === 'paused') && this.activeRoomCount() >= CQZ_LIMITS.openRooms ? 'closed' : r.phase;
-      this.rooms.set(r.id, { id: r.id, name: r.name, phase, epoch: r.epoch + 1, pinned: r.pinned === true, muted: r.muted === true });
+      this.rooms.set(r.id, { id: r.id, name: r.name, phase, epoch: r.epoch + 1, pinned: r.pinned === true, muted: r.muted === true, onlyTasks: r.onlyTasks === true });
     }
   }
 
@@ -94,6 +94,23 @@ export class CqzDesk extends EventEmitter {
     return good({ ...room });
   }
 
+  move(roomId: string, before: string, delta: -1 | 1): boolean {
+    const room = this.rooms.get(roomId);
+    if (!room) return false;
+    const all = [...this.rooms.values()];
+    const group = all.filter((r) => r.pinned === room.pinned);
+    const index = group.findIndex((r) => r.id === roomId);
+    const neighbor = group[index + delta];
+    // Require the exact neighbor observed by the UI, even if another view just reordered it.
+    if (!neighbor || neighbor.id !== before) return false;
+    const left = all.indexOf(room);
+    const right = all.indexOf(neighbor);
+    [all[left], all[right]] = [all[right], all[left]];
+    this.rooms = new Map(all.map((r) => [r.id, r]));
+    this.emit('state');
+    return true;
+  }
+
   rename(roomId: string, name: string): DeskResult<DeskRoom> {
     const room = this.rooms.get(roomId);
     if (!room || room.phase === 'archived') return bad('invalid');
@@ -130,6 +147,33 @@ export class CqzDesk extends EventEmitter {
     return good({ ...room });
   }
 
+  deleteArchived(roomId: string, epoch: number): boolean {
+    const room = this.rooms.get(roomId);
+    if (!room || room.phase !== 'archived' || room.epoch !== epoch) return false;
+    this.rooms.delete(roomId);
+    for (const [key, member] of this.members) {
+      if (member.roomId !== roomId) continue;
+      this.members.delete(key);
+      this.senderOffset.delete(key);
+    }
+    for (const id of this.roomOrder.get(roomId) ?? []) {
+      this.inbox.delete(id);
+      this.pending.delete(id);
+    }
+    this.roomOrder.delete(roomId);
+    this.emit('state');
+    return true;
+  }
+
+  alerts(roomId: string, mode: 'all' | 'tasks' | 'mute'): boolean {
+    const room = this.rooms.get(roomId);
+    if (!room || room.phase === 'archived') return false;
+    room.muted = mode === 'mute';
+    room.onlyTasks = mode === 'tasks';
+    this.emit('state');
+    return true;
+  }
+
   bulk(roomIds: readonly string[], action: 'pauseJoins' | 'pin' | 'unpin' | 'mute' | 'unmute'): Record<string, boolean> {
     const results: Record<string, boolean> = Object.create(null);
     for (const id of new Set(roomIds)) {
@@ -140,7 +184,7 @@ export class CqzDesk extends EventEmitter {
         continue;
       }
       if (action === 'pin' || action === 'unpin') room.pinned = action === 'pin';
-      else room.muted = action === 'mute';
+      else { room.muted = action === 'mute'; room.onlyTasks = false; }
       results[id] = true;
     }
     this.emit('state');

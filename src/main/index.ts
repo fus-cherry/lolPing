@@ -1515,8 +1515,8 @@ function start(): void {
   if (cqzDesk) {
     const seenDeskAlerts = new Set<string>();
     let lastDeskAlert = 0;
-    const openDesk = (view: 'rooms' | 'inbox', roomId?: string) => {
-      cqzDesk.navigate(view, roomId); openSettingsWindow('room');
+    const openDesk = (view: 'rooms' | 'inbox', roomId?: string, detail?: { create?: boolean; eventId?: string }) => {
+      cqzDesk.navigate(view, roomId, false, detail); openSettingsWindow('room');
     };
     const refreshDeskTray = (): void => {
       const desk = cqzDesk.snapshot();
@@ -1529,7 +1529,8 @@ function start(): void {
         return;
       }
       const count = desk.inbox.filter((r) => r.kind === 'join' ? r.request.phase === 'pending' : r.task).length +
-        (desk.prompts ?? []).filter((r) => r.direction === 'in' && r.phase === 'pending').length;
+        (desk.prompts ?? []).filter((r) => r.direction === 'in' && (r.phase === 'pending' || r.phase === 'answering')).length +
+        desk.sends.filter((r) => Object.values(r.recipients).includes('unconfirmed')).length;
       const rooms = desk.rooms.filter((r) => r.pinned && r.phase !== 'archived').slice(0, 8);
       const incoming = [
         ...desk.inbox.filter((r) => r.kind === 'join' && r.request.phase === 'pending'),
@@ -1548,9 +1549,22 @@ function start(): void {
         toast.on('click', () => openDesk('inbox', notify.roomId));
         toast.show();
       }
-      tray.setDesk(zh ? 'CQZ 主端' : 'CQZ Host', JSON.stringify([count, desk.focusMode, rooms.map((r) => [r.id, r.name])]), [
+      const recent = [
+        ...incoming.map((r) => ({ id: r.id, roomId: r.roomId, time: 'time' in r ? r.time : r.expires - 30_000,
+          kind: r.kind === 'join' ? (zh ? '加入申请' : 'Join request') : (zh ? '待回应请求' : 'Action request') })),
+        ...desk.inbox.filter((r) => r.kind === 'message' && r.task).map((r) => ({
+          id: r.id, roomId: r.roomId, time: r.time, kind: zh ? '本机待办' : 'Local task',
+        })),
+      ].sort((a, b) => b.time - a.time).slice(0, 3).map((r) => ({
+        ...r, label: (desk.rooms.find((i) => i.id === r.roomId)?.name ?? 'CQZ') + ' · ' + r.kind,
+      }));
+      tray.setDesk(zh ? 'CQZ 主端' : 'CQZ Host', JSON.stringify([count, desk.focusMode, rooms.map((r) => [r.id, r.name]), recent.map((r) => [r.id, r.label])]), [
         { label: zh ? '房间概览' : 'Rooms', click: () => open('rooms') },
+        { label: zh ? '新建房间…' : 'New room…', click: () => open('rooms', undefined, { create: true }) },
         { label: (zh ? '收件台 · ' : 'Inbox · ') + count, click: () => open('inbox') },
+        ...(recent.length > 0 ? [{ label: zh ? '下一条待处理' : 'Next pending',
+          click: () => open('inbox', recent[0].roomId, { eventId: recent[0].id }) }] : []),
+        ...recent.map((r) => ({ label: r.label, click: () => open('inbox', r.roomId, { eventId: r.id }) })),
         { label: zh ? '专注提醒' : 'Quiet alerts', type: 'checkbox', checked: desk.focusMode === true, click: (item) => cqzDesk.focusMode(item.checked) },
         ...rooms.map((r) => ({ label: r.name, click: () => open('rooms', r.id) })),
       ]);

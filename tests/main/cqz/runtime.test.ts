@@ -27,6 +27,7 @@ vi.mock('../../../src/main/cqz/service', async () => {
       snapshotDispatches = () => [];
       prompts = { values: () => [] };
       credentials = () => ({ invites: [], access: [] });
+      restoreCredentials = () => {};
     },
     CqzGuest: class extends EventEmitter {
       leave = calls.leave;
@@ -95,6 +96,31 @@ it('does not allow user actions or overwrite saved rooms while reading storage',
     expect(await readFile(file, 'utf8')).toBe(saved);
     expect(calls.listen).not.toHaveBeenCalled();
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('keeps explicit ordering and the last room across a host restart', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cqz-order-'));
+  const first = new CqzRuntime('host', dir, () => 'Host');
+  const restored = new CqzRuntime('host', dir, () => 'Host');
+  try {
+    await first.start();
+    const a = (await first.command('create', { name: '前台' })).roomId;
+    const b = (await first.command('create', { name: '仓库' })).roomId;
+    const c = (await first.command('create', { name: '收货' })).roomId;
+    expect(await first.command('moveRoom', { roomId: c, neighborId: a, direction: -1 })).toMatchObject({ ok: false });
+    expect(await first.command('moveRoom', { roomId: c, neighborId: b, direction: -1 })).toMatchObject({ ok: true });
+    expect(await first.command('moveRoom', { roomId: c, neighborId: b, direction: -1 })).toMatchObject({ ok: false });
+    expect(await first.command('focusRoom', { roomId: c })).toMatchObject({ ok: true });
+    await first.close();
+    await restored.start();
+    const state = restored.snapshot();
+    expect(state.role === 'host' && state.rooms.map((r) => r.id)).toEqual([a, c, b]);
+    expect(state).toMatchObject({ role: 'host', lastRoomId: c });
+  } finally {
+    await first.close();
+    await restored.close();
     await rm(dir, { recursive: true, force: true });
   }
 });

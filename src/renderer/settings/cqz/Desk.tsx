@@ -33,6 +33,7 @@ const errors = (say: Say, err: string): string => ({
   invalidInvite: say('请粘贴有效的 CQZ2 邀请', 'Paste a valid CQZ2 invitation'),
   notConnected: say('主端未连接，草稿已保留', 'Host is not connected. The draft was kept.'),
   connection: say('无法连接主端。请检查局域网、权限或重新复制邀请。', 'Cannot reach host. Check the LAN, access or invite.'),
+  roomOrderChanged: say('房间顺序已变化，请重新选择。', 'The room order changed. Try again.'),
   roomClosed: say('主端已关闭该房间', 'The host closed this room'),
   roomPaused: say('该房间暂不接收新成员', 'This room is not accepting new members'),
 }[err] ?? say('操作未完成，请检查连接或重试', 'The action could not complete. Try again.'));
@@ -70,6 +71,7 @@ export function Desk({ state, api, zh }: { state: CqzDeskState; api: CqzDeskApi;
 function HostDesk({ state, say, cmd, busy, api }: { state: Host; say: Say; cmd: Command; busy: boolean; api: CqzDeskApi }) {
   const [view, setView] = useState<'rooms' | 'inbox'>('rooms');
   const [selectedRoom, setRoom] = useState('');
+  const previousRoom = useRef('');
   const [search, setSearch] = useState('');
   const [nameMode, setNameMode] = useState<'create' | 'rename' | null>(null);
   const [name, setName] = useState('');
@@ -81,6 +83,9 @@ function HostDesk({ state, say, cmd, busy, api }: { state: Host; say: Say; cmd: 
   const [confirm, setConfirm] = useState<{ label: string; action: string; args: Record<string, unknown> } | null>(null);
   const [filter, setFilter] = useState<'pending' | 'unread' | 'all'>('pending');
   const [filterRoom, setFilterRoom] = useState('');
+  const [filterKind, setFilterKind] = useState<'all' | 'join' | 'message' | 'prompt' | 'delivery'>('all');
+  const [memberFilter, setMemberFilter] = useState<'all' | 'online' | 'offline' | 'pending'>('all');
+  const [memberQuery, setMemberQuery] = useState('');
   const [roomStatusFilter, setRoomStatusFilter] = useState('all');
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [reply, setReply] = useState<{ eventId: string; text: string } | null>(null);
@@ -92,11 +97,17 @@ function HostDesk({ state, say, cmd, busy, api }: { state: Host; say: Say; cmd: 
   const roomId = room?.id ?? '';
   const draft = drafts[roomId] ?? newDraft();
   const members = state.members.filter((m) => m.roomId === roomId);
+  const failedSends = state.sends.filter((send) => Object.values(send.recipients).includes('unconfirmed'));
+  const memberSearch = memberQuery.trim().toLowerCase();
+  const matchesMember = (name: string, id: string) => !memberSearch || name.toLowerCase().includes(memberSearch) || id.slice(0, 8).includes(memberSearch);
+  const roomGroup = room ? state.rooms.filter((r) => r.pinned === room.pinned) : [];
+  const orderIndex = roomGroup.findIndex((r) => r.id === roomId);
+  const online = members.filter((m) => m.phase === 'online');
   const writable = room?.phase === 'open' || room?.phase === 'paused';
   const pending = (e: DeskInbox) => e.kind === 'join' ? e.request.phase === 'pending' : e.task;
   const pendingPrompts = (state.prompts ?? []).filter((x) => x.direction === 'in' && (x.phase === 'pending' || x.phase === 'answering'));
   const promptRows = (state.prompts ?? []).filter((x) => view === 'rooms' ? x.roomId === roomId :
-    (!filterRoom || x.roomId === filterRoom) && (filter === 'all' || (filter === 'pending' && pendingPrompts.includes(x))));
+    (filterKind === 'all' || filterKind === 'prompt') && (!filterRoom || x.roomId === filterRoom) && (filter === 'all' || (filter === 'pending' && pendingPrompts.includes(x))));
   const setDraft = (f: (old: Draft) => Draft) => setDrafts((old) => ({ ...old, [roomId]: f(old[roomId] ?? newDraft()) }));
   const byId = (id: string) => state.rooms.find((r) => r.id === id)?.name ?? id;
   const memberName = (id: string, actor: string) => state.members.find((m) => m.roomId === id && m.id === actor)?.name ?? actor.slice(0, 8);
@@ -104,19 +115,23 @@ function HostDesk({ state, say, cmd, busy, api }: { state: Host; say: Say; cmd: 
     .filter((r) => !search.trim() || r.name.toLowerCase().includes(search.trim().toLowerCase()) ||
       state.members.some((m) => m.roomId === r.id && m.name.toLowerCase().includes(search.trim().toLowerCase()))), [state.rooms, state.members, search]);
   const rows = view === 'rooms' ? state.inbox.filter((e) => e.roomId === roomId) :
-    state.inbox.filter((e) => (!filterRoom || e.roomId === filterRoom) &&
+    state.inbox.filter((e) => (filterKind === 'all' || filterKind === e.kind) && (!filterRoom || e.roomId === filterRoom) &&
       (filter === 'all' || (filter === 'pending' ? pending(e) : e.kind === 'message' && e.unread)));
   useEffect(() => {
-    if (!selectedRoom && state.rooms.length) setRoom(state.rooms.find((r) => r.phase === 'open')?.id ?? state.rooms[0].id);
-  }, [selectedRoom, state.rooms]);
-  useEffect(() => { void api.command('focusRoom', { roomId }).catch(() => {}); }, [api, roomId]);
+    if (!state.rooms.length || state.rooms.some((r) => r.id === selectedRoom)) return;
+    setRoom(state.rooms.find((r) => r.id === state.lastRoomId)?.id ??
+      state.rooms.find((r) => r.phase === 'open')?.id ?? state.rooms[0].id);
+  }, [selectedRoom, state.rooms, state.lastRoomId]);
+  useEffect(() => { if (roomId) void api.command('focusRoom', { roomId }).catch(() => {}); }, [api, roomId]);
   useEffect(() => {
     const n = state.navigation;
     if (!n || navId.current === n.id) return;
     navId.current = n.id;
-    if (n.roomId && n.view === 'rooms') setRoom(n.roomId);
-    if (n.view === 'inbox') { setFilter('pending'); setFilterRoom(n.roomId ?? ''); }
+    if (n.roomId && n.view === 'rooms' && state.rooms.some((r) => r.id === n.roomId)) changeRoom(n.roomId);
+    if (n.view === 'inbox') { setFilter('pending'); setFilterKind('all'); setFilterRoom(n.roomId ?? ''); }
     setView(n.view);
+    if (n.create) { setName(''); setTemplate(''); setNameMode('create'); }
+    if (n.eventId) requestAnimationFrame(() => document.getElementById('cqz-event-' + n.eventId)?.focus());
     if (n.compose) requestAnimationFrame(() => composerRef.current?.focus());
   }, [state.navigation]);
 
@@ -134,8 +149,8 @@ function HostDesk({ state, say, cmd, busy, api }: { state: Host; say: Say; cmd: 
     });
   };
   const nextPending = () => {
-    const event = pendingPrompts[0] ?? state.inbox.find(pending);
-    setFilter('pending'); setFilterRoom('');
+    const event = pendingPrompts[0] ?? state.inbox.find(pending) ?? failedSends[0];
+    setFilter('pending'); setFilterRoom(''); setFilterKind('all');
     openInbox();
     if (event) requestAnimationFrame(() => document.getElementById('cqz-event-' + event.id)?.focus());
   };
@@ -150,7 +165,8 @@ function HostDesk({ state, say, cmd, busy, api }: { state: Host; say: Say; cmd: 
       void cmd('forgetDraft', { draftId: draft.ticket.id });
       setDraft((d) => ({ ...d, ticket: undefined, selected: [] }));
     }
-    setRoom(id); setView('rooms'); setNameMode(null); setInviteView(null);
+    if (roomId && id !== roomId) previousRoom.current = roomId;
+    setRoom(id); setView('rooms'); setNameMode(null); setInviteView(null); setMemberFilter('all'); setMemberQuery('');
   };
   const toggleRoom = (id: string) => setBulk((before) => before.includes(id) ? before.filter((x) => x !== id) : [...before, id]);
   const prepare = async () => {
@@ -191,9 +207,14 @@ function HostDesk({ state, say, cmd, busy, api }: { state: Host; say: Say; cmd: 
     </header>
     {state.network === 'unavailable' && <button type="button" disabled={busy} onClick={() => void cmd('retryNetwork')}>{say('重试网络', 'Retry LAN')}</button>}
     <div className="cqzTabs"><button type="button" aria-pressed={view === 'rooms'} onClick={returnFromInbox}>{say('房间概览', 'Rooms')}</button>
-      <button type="button" aria-pressed={view === 'inbox'} onClick={openInbox}>{say('收件台', 'Inbox')} · {state.inbox.filter(pending).length + pendingPrompts.length}</button>
+      <button type="button" aria-pressed={view === 'inbox'} onClick={openInbox}>{say('收件台', 'Inbox')} · {state.inbox.filter(pending).length + pendingPrompts.length + failedSends.length}</button>
       <button type="button" onClick={nextPending}>{say('下一条待处理', 'Next pending')}</button>
       <button type="button" aria-pressed={state.focusMode === true} onClick={() => void cmd('focusMode', { on: state.focusMode !== true })}>{say('专注提醒', 'Quiet alerts')}</button>
+      <button type="button" disabled={busy} aria-pressed={state.keepHistory !== false} onClick={() => {
+        if (state.keepHistory === false) void cmd('keepHistory', { on: true });
+        else setConfirm({ label: say('停止保留本机记录？已保存的副本会被清除。', 'Stop saving local history? The saved copy will be cleared.'),
+          action: 'keepHistory', args: { on: false } });
+      }}>{say('保留本机聊天记录', 'Keep local chat history')}</button>
       <button type="button" aria-pressed={prefer} onClick={() => setPrefer(!prefer)}>{say('只看有待办的房间', 'Only rooms with tasks')}</button>
     </div>
     {nameMode && <form onSubmit={(e) => {
@@ -258,16 +279,46 @@ function HostDesk({ state, say, cmd, busy, api }: { state: Host; say: Say; cmd: 
               <option value="">{say('所有房间', 'All rooms')}</option>
               {state.rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
             </select>
+            <select aria-label={say('事项类型', 'Item type')} value={filterKind} onChange={(e) => setFilterKind(e.target.value as typeof filterKind)}>
+              <option value="all">{say('全部类型', 'All types')}</option>
+              <option value="join">{say('加入申请', 'Join requests')}</option>
+              <option value="message">{say('文字消息', 'Messages')}</option>
+              <option value="prompt">{say('就绪、投票与确认', 'Ready, vote and confirmation')}</option>
+              <option value="delivery">{say('发送未确认', 'Unconfirmed deliveries')}</option>
+            </select>
           </div>
+          {filter !== 'unread' && (filterKind === 'all' || filterKind === 'delivery') &&
+            failedSends.filter((send) => !filterRoom || send.roomId === filterRoom).map((send) => <div key={send.id} id={'cqz-event-' + send.id} tabIndex={-1}>
+              <strong>{byId(send.roomId)} · {say('发送未确认', 'Unconfirmed delivery')}</strong>
+              <p>{send.text} · {Object.entries(send.recipients).filter(([, phase]) => phase === 'unconfirmed').map(([id]) => memberName(send.roomId, id)).join(' / ')}</p>
+              <button type="button" disabled={busy} onClick={() => void cmd('retryMessage', { roomId: send.roomId, messageId: send.id })}>{say('仅重试未确认对象', 'Retry unconfirmed only')}</button>
+            </div>)}
         </> : room ? <>
           <h3>{room.name} · {phaseLabel(say, room.phase)}</h3>
           <div className="cqzInline">
+            {state.rooms.some((r) => r.id === previousRoom.current) && <button type="button"
+              disabled={busy} onClick={() => changeRoom(previousRoom.current)}>{say('上一个房间', 'Previous room')}</button>}
+            {([-1, 1] as const).map((direction) => {
+              const neighbor = roomGroup[orderIndex + direction];
+              return <button key={direction} type="button" disabled={busy || !neighbor} onClick={() => {
+                if (neighbor) void cmd('moveRoom', { roomId, neighborId: neighbor.id, direction });
+              }}>{direction === -1 ? say('上移房间', 'Move room up') : say('下移房间', 'Move room down')}</button>;
+            })}
+          </div>
+          <div className="cqzInline">
+            <select aria-label={say('本房提醒', 'Room alerts')} disabled={busy || room.phase === 'archived'}
+              value={room.muted ? 'mute' : room.onlyTasks ? 'tasks' : 'all'}
+              onChange={(e) => void cmd('roomAlerts', { roomId, mode: e.target.value })}>
+              <option value="all">{say('普通提醒', 'Normal alerts')}</option>
+              <option value="tasks">{say('仅待办提醒', 'Action requests only')}</option>
+              <option value="mute">{say('静音本房', 'Mute this room')}</option>
+            </select>
             <button disabled={busy || room.phase !== 'open'} type="button" onClick={() => void cmd('invite', { roomId })}>{say('复制邀请', 'Copy invite')}</button>
             <button disabled={busy || room.phase !== 'open'} type="button" onClick={() => {
               if (inviteView?.roomId === roomId) { setInviteView(null); return; }
               void cmd('viewInvite', { roomId }).then((r) => { if (r.invite && r.roomId) setInviteView({ roomId: r.roomId, value: r.invite, qr: r.qr }); });
             }}>{inviteView?.roomId === roomId ? say('收起邀请', 'Hide invite') : say('查看该房邀请码', 'Show room invite')}</button>
-            <button disabled={busy} type="button" onClick={() => { setName(room.name); setNameMode('rename'); }}>{say('改名', 'Rename')}</button>
+            <button disabled={busy || room.phase === 'archived'} type="button" onClick={() => { setName(room.name); setNameMode('rename'); }}>{say('改名', 'Rename')}</button>
             {room.phase === 'open' && <button type="button" disabled={busy} onClick={() => setConfirm({
               label: say(`更换「${room.name}」邀请码，旧码失效`, `Replace invite for ${room.name}`), action: 'rotate', args: { roomId },
             })}>{say('更换邀请', 'Replace invite')}</button>}
@@ -284,7 +335,10 @@ function HostDesk({ state, say, cmd, busy, api }: { state: Host; say: Say; cmd: 
               <button disabled={busy} type="button" onClick={() => setConfirm({
                 label: say(`归档「${room.name}」`, `Archive ${room.name}`), action: 'phase', args: { roomId, phase: 'archived' },
               })}>{say('归档', 'Archive')}</button>
-            </> : null}
+            </> : room.phase === 'archived' && <button type="button" disabled={busy} onClick={() => setConfirm({
+              label: say(`永久删除「${room.name}」及本机记录？不能撤销。`, `Permanently delete ${room.name} and its local history? This cannot be undone.`),
+              action: 'deleteArchived', args: { roomId, epoch: room.epoch },
+            })}>{say('删除已归档房间', 'Delete archived room')}</button>}
             <button disabled={busy} type="button" onClick={() => void cmd('read', { roomId, eventIds: rows.filter((e) => e.kind === 'message' && e.unread).map((e) => e.id) })}>
               {say('标记当前已读', 'Mark visible as read')}
             </button>
@@ -353,19 +407,31 @@ function HostDesk({ state, say, cmd, busy, api }: { state: Host; say: Say; cmd: 
                     const keys = d.selected === 'all' ? d.ticket?.audience.options.map((r) => r.id) ?? [] : d.selected;
                     return { ...d, selected: ev.target.checked ? [...keys, target.id] : keys.filter((id) => id !== target.id) };
                   })} />
-                {memberName(roomId, target.id)}
+                {memberName(roomId, target.id)}{online.filter((m) => m.name === memberName(roomId, target.id)).length > 1 ? ' · ' + target.id.slice(0, 8) : ''}
               </label>)}
               {draft.ticket.audience.options.length > 1 && <button type="button" onClick={() => setDraft((d) => ({ ...d, selected: d.selected === 'all' ? [] : 'all' }))}>{say('全选当前名单', 'Select everyone in this list')}</button>}
             </fieldset>}
-            <button type="submit" disabled={busy || !draft.text.trim() ||
+            <button type="submit" disabled={busy || online.length === 0 || !draft.text.trim() ||
               (!!draft.ticket && draft.ticket.audience.options.length > 1 && draft.selected.length === 0)}>
-              {draft.ticket ? say('发送', 'Send') : (members.filter((m) => m.phase === 'online').length === 1 ? say('直接发送给 ' + (members.find((m) => m.phase === 'online')?.name ?? ''), 'Send directly to ' + (members.find((m) => m.phase === 'online')?.name ?? '')) : say('选择收件人', 'Choose recipients'))}
+              {draft.ticket ? say('发送', 'Send') : (online.length === 0 ? say('没有在线收件人', 'No recipients online') : online.length === 1 ? say('直接发送给 ' + online[0].name, 'Send directly to ' + online[0].name) : say('选择收件人', 'Choose recipients'))}
             </button>
           </form>}
         </>}
       </main>
       {view === 'rooms' && room && <aside aria-label={say('房间成员', 'Room members')}><h4>{say('房间成员', 'Room members')}</h4>
-        {members.map((m) => <div key={m.id}><strong>{m.name}</strong> <small>{m.id.slice(0,8)} · {phaseLabel(say, m.phase)}</small>
+        <select aria-label={say('成员状态', 'Member status')} value={memberFilter} onChange={(e) => setMemberFilter(e.target.value as typeof memberFilter)}>
+          <option value="all">{say('全部状态', 'All statuses')}</option>
+          <option value="pending">{say('待批准', 'Awaiting approval')}</option>
+          <option value="online">{say('在线', 'Online')}</option>
+          <option value="offline">{say('离线', 'Offline')}</option>
+        </select>
+        <input type="search" aria-label={say('查找成员或短标识', 'Find member or short ID')} value={memberQuery} onChange={(e) => setMemberQuery(e.target.value)} />
+        {(memberFilter === 'all' || memberFilter === 'pending') && state.inbox.filter((e) =>
+          e.kind === 'join' && e.roomId === roomId && e.request.phase === 'pending' && matchesMember(e.request.name, e.actorId)).map((e) =>
+          <button type="button" key={e.id} onClick={() => document.getElementById('cqz-event-' + e.id)?.focus()}>
+            {e.kind === 'join' ? e.request.name : ''} · {e.actorId.slice(0, 8)} · {say('待批准', 'Awaiting approval')}
+          </button>)}
+        {members.filter((m) => (memberFilter === 'all' || memberFilter === m.phase) && matchesMember(m.name, m.id)).map((m) => <div key={m.id}><strong>{m.name}</strong> <small>{m.id.slice(0,8)} · {phaseLabel(say, m.phase)}</small>
           {m.phase === 'online' && <button type="button" disabled={busy} aria-pressed={state.signalTargets?.[roomId] === m.id}
             onClick={() => void cmd('selectSignal', { roomId, memberId: m.id, session: m.session })}>{say('标记对象', 'Signal target')}</button>}
           {m.phase === 'online' && <PromptForm cmd={cmd} say={say} busy={busy} context={{ roomId, memberId: m.id, session: m.session }} />}
