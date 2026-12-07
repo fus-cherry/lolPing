@@ -177,7 +177,7 @@ export class CqzHost extends EventEmitter {
     if (!p || p.roomId !== roomId || p.direction !== 'in' || p.phase !== 'pending' || p.expires <= Date.now()) return false;
     const conn = [...this.online.values()].find((c) => c.roomId === roomId && c.member.id === p.actorId && !c.socket.destroyed);
     if (!conn || !sendFrame(conn.socket, { type: 'answer', id, yes })) return false;
-    return this.prompts.answer(id, roomId, p.actorId, 'in', yes);
+    return this.prompts.beginAnswer(id, roomId, p.actorId, yes);
   }
 
   sendSignal(member: DeskMember, signal: CqzSignal): boolean {
@@ -353,7 +353,12 @@ export class CqzHost extends EventEmitter {
         return true;
       }
       if (msg.type === 'answer' && uuid(msg.id) && typeof msg.yes === 'boolean') {
-        this.prompts.answer(msg.id, conn.roomId, conn.member.id, 'out', msg.yes);
+        if (this.prompts.answer(msg.id, conn.roomId, conn.member.id, 'out', msg.yes))
+          sendFrame(socket, { type: 'answerAck', id: msg.id, yes: msg.yes });
+        return true;
+      }
+      if (msg.type === 'answerAck' && uuid(msg.id) && typeof msg.yes === 'boolean') {
+        this.prompts.confirmAnswer(msg.id, conn.roomId, conn.member.id, msg.yes);
         return true;
       }
       if (msg.type === 'ack' && uuid(msg.id)) {
@@ -526,7 +531,7 @@ export class CqzGuest extends EventEmitter {
     if (!p || p.roomId !== this.inRoom?.invite.roomId || !this.socket || p.direction !== 'in' ||
       p.phase !== 'pending' || p.expires <= Date.now()) return false;
     if (!sendFrame(this.socket, { type: 'answer', id, yes })) return false;
-    return this.prompts.answer(id, p.roomId, 'host', 'in', yes);
+    return this.prompts.beginAnswer(id, p.roomId, 'host', yes);
   }
 
   sendSignal(signal: CqzSignal): boolean {
@@ -597,7 +602,12 @@ export class CqzGuest extends EventEmitter {
       return true;
     }
     if (message.type === 'answer' && uuid(message.id) && typeof message.yes === 'boolean') {
-      this.prompts.answer(message.id, invite.roomId, 'host', 'out', message.yes);
+      if (this.prompts.answer(message.id, invite.roomId, 'host', 'out', message.yes))
+        sendFrame(socket, { type: 'answerAck', id: message.id, yes: message.yes });
+      return true;
+    }
+    if (message.type === 'answerAck' && uuid(message.id) && typeof message.yes === 'boolean') {
+      this.prompts.confirmAnswer(message.id, invite.roomId, 'host', message.yes);
       return true;
     }
     if (message.type === 'ack' && typeof message.seq === 'number') {

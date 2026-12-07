@@ -1,3 +1,4 @@
+import { parseTextInput } from '../../shared/textCommands';
 import { advertiseCqz, discoverCqz } from './discovery';
 import QRCode from 'qrcode';
 import { promptKind } from './prompts';
@@ -37,7 +38,7 @@ export class CqzRuntime extends EventEmitter {
   private readonly unseenSignals = new Map<string, number>();
   private signalUpdate: ReturnType<typeof setTimeout> | undefined;
   private readonly drafts = new Map<string, { audience: DeskAudience; expires: number }>();
-  private network: 'starting' | 'online' | 'unavailable' = 'starting';
+  private network: 'starting' | 'online' | 'unavailable' | 'disabled' = 'starting';
   private identity: CqzCertificate | undefined;
   private boundHost = '';
   private advertiseStop: (() => void) | undefined;
@@ -47,6 +48,8 @@ export class CqzRuntime extends EventEmitter {
   private keepHistory = true;
   private storageUsable = true;
   private stopping = false;
+  private networkEnabled = true;
+  private listenerWork: Promise<void> = Promise.resolve();
   private saveWork: Promise<void> = Promise.resolve();
 
   constructor(readonly role: CqzRole, private readonly dir: string, name: () => string) {
@@ -88,7 +91,8 @@ export class CqzRuntime extends EventEmitter {
       signalSummary: Object.fromEntries(this.unseenSignals) };
   }
 
-  async start(): Promise<void> {
+  async start(enabled = true): Promise<void> {
+    this.networkEnabled = enabled;
     if (!this.host) return;
     const file = join(this.dir, 'cqz-desk-v2.sec');
     try {
@@ -112,11 +116,11 @@ export class CqzRuntime extends EventEmitter {
         this.desk.restoreRooms(data);
       } catch { /* a new install has no preview database */ }
     }
-    await this.connectHost();
+    await this.updateListener();
     this.watchTimer = setInterval(() => {
       const address = lanInterfaces()[0] ?? '';
-      if (this.network === 'starting' || this.stopping || address === this.boundHost) return;
-      void this.refreshAddress();
+      if (!this.networkEnabled || this.network === 'starting' || this.stopping || address === this.boundHost) return;
+      void this.updateListener();
     }, 5000);
     this.watchTimer.unref();
   }
@@ -128,9 +132,20 @@ export class CqzRuntime extends EventEmitter {
     if (this.watchTimer) clearInterval(this.watchTimer);
     this.advertiseStop?.();
     if (this.host) {
+      await this.listenerWork;
       await this.flush();
       await this.host.close();
     } else this.guest?.leave();
+  }
+
+  setNetworkEnabled(on: boolean): Promise<void> {
+    if (on === this.networkEnabled) return this.listenerWork;
+    this.networkEnabled = on;
+    if (!this.host) {
+      if (!on) this.guest?.leave();
+      return Promise.resolve();
+    }
+    return this.updateListener();
   }
 
   navigate(view: 'rooms' | 'inbox', roomId?: string, compose = false): void {
@@ -168,6 +183,7 @@ export class CqzRuntime extends EventEmitter {
 
   async command(action: unknown, input: unknown): Promise<CqzDeskReply> {
     if (typeof action !== 'string') return response(false);
+    if (!this.networkEnabled || this.stopping) return response(false, 'roomsDisabled');
     const a = record(input) ? input : {};
     if (this.guest) {
       switch (action) {
@@ -176,7 +192,17 @@ export class CqzRuntime extends EventEmitter {
         case 'leave': this.guest.leave(); return { ok: true };
         case 'ask': return response(promptKind(a.kind) && this.guest.ask(a.kind, one(a.text, 250)));
         case 'answer': return response(typeof a.yes === 'boolean' && this.guest.answer(eventIdFrom(a), a.yes), 'requestChanged');
-        case 'send': return response(this.guest.send(one(a.text, 2048)), 'notConnected');
+        case 'send': {
+          const input = parseTextInput(one(a.text, 2048));
+          if (input.kind === 'text') return response(this.guest.send(input.text), 'notConnected');
+          if (input.kind === 'empty' || input.kind === 'unknown') return response(false, 'unknownCommand');
+          const kind = input.kind === 'ready' ? 'ready' : 'vote';
+          const requests = this.guest.prompts.values().filter((p) => p.direction === 'in' && p.phase === 'pending' && p.kind === kind);
+          if (requests.length > 1) return response(false, 'choosePrompt');
+          if (requests.length === 1) return response(this.guest.answer(requests[0].id, input.kind !== 'noff'), 'requestChanged');
+          return input.kind === 'noff' ? response(false, 'choosePrompt') :
+            response(this.guest.ask(kind, input.topic ?? ''), 'couldNotApply');
+        }
         default: return response(false, 'role');
       }
     }
@@ -201,7 +227,7 @@ export class CqzRuntime extends EventEmitter {
         this.emit('state');
         return { ok: true };
       }
-      case 'retryNetwork': if (this.network === 'unavailable') await this.connectHost(); return response(this.network === 'online');
+      case 'retryNetwork': if (this.network === 'unavailable') await this.updateListener(); return response(this.network === 'online');
       case 'create': {
         const result = this.desk.create(one(a.name));
         const template = one(a.template);
@@ -263,7 +289,23 @@ export class CqzRuntime extends EventEmitter {
         const draft = this.drafts.get(token);
         const selection: DeskSelection | null = a.selection === 'all' ? 'all' : list(a.selection, 64);
         if (!draft || draft.audience.roomId !== room || draft.expires < Date.now() || !selection) return response(false, 'recipientChanged');
-        const accepted = h.dispatch(draft.audience, selection, one(a.text, 2048));
+        const input = parseTextInput(one(a.text, 2048));
+        if (input.kind === 'empty' || input.kind === 'unknown') return response(false, 'unknownCommand');
+        if (input.kind !== 'text') {
+          const allowed = this.desk.target(draft.audience, selection);
+          if (!allowed.ok) return response(false, 'recipientChanged');
+          if (allowed.value.length !== 1) return response(false, 'choosePrompt');
+          const member = allowed.value[0];
+          const kind = input.kind === 'ready' ? 'ready' : 'vote';
+          const prompts = h.prompts.values().filter((p) => p.roomId === room && p.actorId === member.id &&
+            p.direction === 'in' && p.phase === 'pending' && p.kind === kind);
+          if (prompts.length > 1) return response(false, 'choosePrompt');
+          const ok = prompts.length === 1 ? h.answer(prompts[0].id, room, input.kind !== 'noff')
+            : input.kind !== 'noff' && h.ask(member, kind, input.topic ?? '');
+          if (ok) this.drafts.delete(token);
+          return response(ok, 'choosePrompt');
+        }
+        const accepted = h.dispatch(draft.audience, selection, input.text);
         if (accepted) this.drafts.delete(token);
         return response(accepted, 'recipientChanged');
       }
@@ -307,7 +349,7 @@ export class CqzRuntime extends EventEmitter {
   }
 
   private async connectHost(): Promise<void> {
-    if (!this.host || !this.storageUsable) return;
+    if (!this.host || !this.storageUsable || !this.networkEnabled) return;
     this.network = 'starting';
     this.emit('state');
     try {
@@ -315,8 +357,9 @@ export class CqzRuntime extends EventEmitter {
       if (!host || !safeStorage.isEncryptionAvailable() || (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text'))
         throw new Error('LAN or credentials unavailable');
       this.identity ??= await this.loadIdentity();
-      if (this.stopping) return;
+      if (this.stopping || !this.networkEnabled) return;
       await this.host.listen(host, this.identity, port);
+      if (this.stopping || !this.networkEnabled) { await this.host.close(); return; }
       this.boundHost = host;
       try {
         this.advertiseStop = advertiseCqz(this.identity.cert, host, port, () => this.emit('discoveryError'));
@@ -326,14 +369,21 @@ export class CqzRuntime extends EventEmitter {
     this.emit('state');
   }
 
-  private async refreshAddress(): Promise<void> {
-    this.network = 'starting';
-    this.emit('state');
-    this.advertiseStop?.();
-    this.advertiseStop = undefined;
-    this.boundHost = '';
-    await this.host?.close();
-    if (!this.stopping) await this.connectHost();
+  private updateListener(): Promise<void> {
+    this.listenerWork = this.listenerWork.catch(() => {}).then(async () => {
+      if (this.stopping || !this.host) return;
+      if (this.networkEnabled && this.network === 'online' && this.boundHost === lanInterfaces()[0]) return;
+      this.network = this.networkEnabled ? 'starting' : 'disabled';
+      this.emit('state');
+      this.advertiseStop?.();
+      this.advertiseStop = undefined;
+      this.boundHost = '';
+      await this.host.close();
+      if (this.stopping) return;
+      if (this.networkEnabled) await this.connectHost();
+      else { this.network = 'disabled'; this.emit('state'); }
+    });
+    return this.listenerWork;
   }
 
   private async loadIdentity(): Promise<CqzCertificate> {

@@ -1,0 +1,33 @@
+name: CQZ V2.1 macOS verification only
+on:
+  push:
+    branches: [cqz/v2-multi-room]
+    paths: [.github/workflows/cqz-v21-mac-qa.yml]
+permissions:
+  contents: read
+concurrency:
+  group: cqz-v21-mac-verify
+  cancel-in-progress: false
+jobs:
+  mac:
+    if: github.repository == 'fus-cherry/lolPing' && github.ref == 'refs/heads/cqz/v2-multi-room'
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install exact dependencies
+        run: npm ci
+      - name: Native input tests and type checks
+        run: |
+          npm run typecheck
+          npm run test:helper
+      - name: CQZ behavior regressions
+        run: npx --no-install vitest run tests/main/cqz tests/renderer/cqzDesk.test.ts
+      - name: Full macOS regression suite
+        run: npm test

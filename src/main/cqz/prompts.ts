@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { CqzPrompt, CqzPromptKind } from '../../shared/cqz/desk';
 import { sanitizeText } from '../../shared/roomProtocol';
 
-type ActionPrompt = { row: CqzPrompt; timer: ReturnType<typeof setTimeout> };
+type ActionPrompt = { row: CqzPrompt; timer: ReturnType<typeof setTimeout>; vote?: boolean };
 export const promptKind = (a: unknown): a is CqzPromptKind => a === 'ready' || a === 'vote' || a === 'confirm';
 const RESPONSE_MS = 30_000;
 export class CqzPrompts {
@@ -39,14 +39,32 @@ export class CqzPrompts {
     return true;
   }
 
+  beginAnswer(id: string, roomId: string, actorId: string, yes: boolean): boolean {
+    const p = this.rows.get(id);
+    if (!p || p.row.direction !== 'in' || p.row.roomId !== roomId || p.row.actorId !== actorId ||
+      p.row.phase !== 'pending' || p.row.expires <= Date.now()) return false;
+    p.vote = yes;
+    p.row.phase = 'answering';
+    this.onChange();
+    return true;
+  }
+
+  confirmAnswer(id: string, roomId: string, actorId: string, yes: boolean): boolean {
+    const p = this.rows.get(id);
+    if (!p || p.row.roomId !== roomId || p.row.actorId !== actorId || p.row.direction !== 'in' ||
+      p.row.phase !== 'answering' || p.vote !== yes || p.row.expires <= Date.now()) return false;
+    this.finish(p, yes ? 'accepted' : 'declined');
+    return true;
+  }
+
   cancel(id: string): void {
     const p = this.rows.get(id);
-    if (p?.row.phase === 'pending') this.finish(p, 'cancelled');
+    if (p && (p.row.phase === 'pending' || p.row.phase === 'answering')) this.finish(p, 'cancelled');
   }
 
   cancelConnection(roomId: string, actorId: string): void {
     for (const p of this.rows.values()) {
-      if (p.row.roomId === roomId && p.row.actorId === actorId && p.row.phase === 'pending') this.finish(p, 'cancelled');
+      if (p.row.roomId === roomId && p.row.actorId === actorId && (p.row.phase === 'pending' || p.row.phase === 'answering')) this.finish(p, 'cancelled');
     }
   }
 
@@ -59,7 +77,7 @@ export class CqzPrompts {
     if ([...this.rows.values()].some((p) => p.row.phase === 'pending' && p.row.roomId === row.roomId &&
       p.row.actorId === row.actorId && p.row.direction === row.direction && p.row.kind === row.kind)) return null;
     if (this.rows.size >= 512) {
-      const old = [...this.rows.values()].find((p) => p.row.phase !== 'pending');
+      const old = [...this.rows.values()].find((p) => p.row.phase !== 'pending' && p.row.phase !== 'answering');
       if (!old) return null;
       this.rows.delete(old.row.id);
     }
@@ -70,7 +88,7 @@ export class CqzPrompts {
   }
 
   private finish(p: ActionPrompt, phase: CqzPrompt['phase']): void {
-    if (p.row.phase !== 'pending') return;
+    if (p.row.phase !== 'pending' && p.row.phase !== 'answering') return;
     clearTimeout(p.timer);
     p.row.phase = phase;
     this.onChange();

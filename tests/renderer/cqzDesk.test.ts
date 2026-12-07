@@ -114,3 +114,35 @@ it('guest starts at Join and is never given host controls', async () => {
     mount.remove();
   }
 });
+
+it('keeps newer text if a prior direct send finishes after more typing', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = document.createElement('div'); document.body.append(root);
+  const ui = createRoot(root);
+  const desk = new CqzDesk();
+  const room = good(desk.create('前台'));
+  const ask = good(desk.request(room.id, 'A', '顾客甲'));
+  good(desk.decide(room.id, room.epoch, ask.id, true));
+  let finish: ((r: CqzDeskReply) => void) | undefined;
+  const command = vi.fn(async (kind: string) => {
+    if (kind === 'begin') return { ok: true, draft: { id: 'snapshot', audience: desk.audience(room.id)! } };
+    if (kind === 'dispatch') return new Promise<CqzDeskReply>((resolve) => { finish = resolve; });
+    return { ok: true };
+  });
+  const api: CqzDeskApi = { state: async () => null, onState: () => () => {}, command };
+  const state: CqzDeskState = { role: 'host', network: 'online', sends: [], ...desk.snapshot() };
+  try {
+    await act(async () => ui.render(createElement(Desk, { state, api, zh: true })));
+    const input = root.querySelector('textarea')!;
+    await type(input, '先发送这条');
+    await act(async () => pick(root, '直接发送给 顾客甲').click());
+    expect(command).toHaveBeenCalledWith('dispatch', { roomId: room.id, draftId: 'snapshot', text: '先发送这条', selection: [] });
+    expect(finish).toBeDefined();
+    await type(root.querySelector('textarea')!, '新写的不能丢');
+    await act(async () => finish?.({ ok: true }));
+    expect(root.querySelector('textarea')?.value).toBe('新写的不能丢');
+  } finally {
+    await act(async () => ui.unmount());
+    root.remove();
+  }
+});

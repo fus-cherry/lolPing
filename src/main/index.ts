@@ -1349,6 +1349,7 @@ function start(): void {
     ) { room.profileChanged(); cqz?.updateProfile(); cqzDesk?.setAssets(featureOn(settings, 'emotes') ? announcedEmoteHashes(settings.emoteWheel, settings.clickEmoteId) : []); }
     if (featureOn(s, 'rooms') !== featureOn(previous, 'rooms')) {
       if (!featureOn(s, 'rooms')) { room.leave(); cqz?.close(); }
+      void cqzDesk?.setNetworkEnabled(featureOn(s, 'rooms'));
       tray.setRoomsShown(featureOn(s, 'rooms'));
     }
     if (s.autoUpdateCheck !== previous.autoUpdateCheck) updater?.setAutoCheck(s.autoUpdateCheck);
@@ -1557,7 +1558,7 @@ function start(): void {
     cqzDesk.on('state', refreshDeskTray);
     refreshDeskTray();
     cqzDesk.setAssets(featureOn(settings, 'emotes') ? announcedEmoteHashes(settings.emoteWheel, settings.clickEmoteId) : []);
-    void cqzDesk.start(); openSettingsWindow('room');
+    void cqzDesk.start(featureOn(settings, 'rooms')); openSettingsWindow('room');
   }
   else if (initialCqzRole) setCqzRole(initialCqzRole);
   else if (settings.rejoinRoom && settings.lastRoomCode && featureOn(settings, 'rooms')) void room.join(settings.lastRoomCode);

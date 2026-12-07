@@ -24,7 +24,7 @@ export type CqzGuestView = {
 };
 export type CqzDeskNavigation = { id: string; view: 'rooms' | 'inbox'; roomId?: string; compose?: boolean };
 export type CqzDeskState =
-  | { role: 'host'; network: 'starting' | 'online' | 'unavailable'; rooms: DeskRoom[]; members: DeskMember[]; inbox: DeskInbox[]; sends: CqzDispatch[]; navigation?: CqzDeskNavigation; focusMode?: boolean; prompts?: CqzPrompt[]; signalTargets?: Record<string, string>; signalSummary?: Record<string, number> }
+  | { role: 'host'; network: 'starting' | 'online' | 'unavailable' | 'disabled'; rooms: DeskRoom[]; members: DeskMember[]; inbox: DeskInbox[]; sends: CqzDispatch[]; navigation?: CqzDeskNavigation; focusMode?: boolean; prompts?: CqzPrompt[]; signalTargets?: Record<string, string>; signalSummary?: Record<string, number> }
   | { role: 'guest'; guest: CqzGuestView; navigation?: CqzDeskNavigation };
 export type CqzDeskReply = { ok: boolean; error?: string; invite?: string; qr?: string; roomId?: string; results?: Record<string, boolean>; draft?: { id: string; audience: DeskAudience } };
 export interface CqzDeskApi {
@@ -36,5 +36,5 @@ export interface CqzDeskApi {
 export type CqzPromptKind = 'ready' | 'vote' | 'confirm';
 export type CqzPrompt = {
   id: string; roomId: string; actorId: string; name: string; kind: CqzPromptKind; text: string;
-  direction: 'in' | 'out'; phase: 'pending' | 'accepted' | 'declined' | 'expired' | 'cancelled'; expires: number;
+  direction: 'in' | 'out'; phase: 'pending' | 'answering' | 'accepted' | 'declined' | 'expired' | 'cancelled'; expires: number;
 };

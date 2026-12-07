@@ -24,6 +24,9 @@ const errors = (say: Say, err: string): string => ({
   capacity: say('房间已满或已达上限', 'A room limit was reached'),
   recipientChanged: say('对象或连接已变化。正文已保留，请重新选人。', 'Recipients or sessions changed. Your draft was kept.'),
   requestChanged: say('该请求已变化或过期', 'The request changed or expired'),
+  unknownCommand: say('无法识别命令。可用 /ready、/ff、/noff。', 'Unknown command. Use /ready, /ff or /noff.'),
+  choosePrompt: say('请先选中一个客端或在收件台打开具体请求。', 'Select one guest or answer the specific request in Inbox.'),
+  roomsDisabled: say('房间功能已关闭', 'Rooms are disabled'),
   inviteUnavailable: say('房间须开放且主端局域网在线', 'The room and its LAN listener must be open'),
   noRecipients: say('当前房间没有在线收件人', 'No recipients are online in this room'),
   invalidInvite: say('请粘贴有效的 CQZ2 邀请', 'Paste a valid CQZ2 invitation'),
@@ -90,7 +93,7 @@ function HostDesk({ state, say, cmd, busy, api }: { state: Host; say: Say; cmd: 
   const members = state.members.filter((m) => m.roomId === roomId);
   const writable = room?.phase === 'open' || room?.phase === 'paused';
   const pending = (e: DeskInbox) => e.kind === 'join' ? e.request.phase === 'pending' : e.task;
-  const pendingPrompts = (state.prompts ?? []).filter((x) => x.direction === 'in' && x.phase === 'pending');
+  const pendingPrompts = (state.prompts ?? []).filter((x) => x.direction === 'in' && (x.phase === 'pending' || x.phase === 'answering'));
   const promptRows = (state.prompts ?? []).filter((x) => view === 'rooms' ? x.roomId === roomId :
     (!filterRoom || x.roomId === filterRoom) && (filter === 'all' || (filter === 'pending' && pendingPrompts.includes(x))));
   const setDraft = (f: (old: Draft) => Draft) => setDrafts((old) => ({ ...old, [roomId]: f(old[roomId] ?? newDraft()) }));
@@ -156,8 +159,9 @@ function HostDesk({ state, say, cmd, busy, api }: { state: Host; say: Say; cmd: 
     const visible = members.filter((m) => m.phase === 'online');
     if (visible.length === 1 && ticket.audience.options.length === 1 && visible[0].id === ticket.audience.options[0].id &&
       visible[0].session === ticket.audience.options[0].session) {
-      const sent = await cmd('dispatch', { roomId, draftId: ticket.id, text: draft.text, selection: [] });
-      if (sent.ok) setDraft(() => newDraft());
+      const original = draft.text;
+      const sent = await cmd('dispatch', { roomId, draftId: ticket.id, text: original, selection: [] });
+      if (sent.ok) setDraft((latest) => latest.text === original ? newDraft() : latest);
       return;
     }
     setDraft((d) => ({ ...d, ticket, selected: [] }));
@@ -165,8 +169,12 @@ function HostDesk({ state, say, cmd, busy, api }: { state: Host; say: Say; cmd: 
   const dispatch = async () => {
     if (!draft.ticket) return;
     const r = await cmd('dispatch', { roomId, draftId: draft.ticket.id, text: draft.text, selection: draft.selected });
-    if (r.ok) setDraft(() => newDraft());
-    else setDraft((d) => ({ ...d, ticket: undefined, selected: [] }));
+    setDraft((d) => {
+      // A deferred IPC response must not discard edits made in the meantime or reset a replacement selection.
+      if (d.ticket?.id !== draft.ticket?.id) return d;
+      if (r.ok && d.text === draft.text) return newDraft();
+      return { ...d, ticket: undefined, selected: [] };
+    });
   };
 
   return <div onKeyDown={(e) => {
@@ -177,7 +185,7 @@ function HostDesk({ state, say, cmd, busy, api }: { state: Host; say: Say; cmd: 
     <header className="cqzHead"><div><strong>{say('CQZ 主端', 'CQZ Host')} · V2</strong>
       <p className={state.network === 'online' ? '' : 'cqzWarning'}>{state.network === 'online' ?
         say('局域网监听已启动；客端在线以实际接入为准', 'LAN listener ready; guest status requires a connection') :
-        state.network === 'starting' ? say('正在启动局域网', 'Starting LAN') : say('局域网或身份存储不可用', 'LAN or identity storage unavailable')}</p></div>
+        state.network === 'starting' ? say('正在启动局域网', 'Starting LAN') : state.network === 'disabled' ? say('房间功能已关闭', 'Rooms are disabled') : say('局域网或身份存储不可用', 'LAN or identity storage unavailable')}</p></div>
       <button className="cqzPrimary" type="button" onClick={() => { setName(''); setTemplate(''); setNameMode('create'); }}>{say('＋ 新建房间', '+ New room')}</button>
     </header>
     {state.network === 'unavailable' && <button type="button" disabled={busy} onClick={() => void cmd('retryNetwork')}>{say('重试网络', 'Retry LAN')}</button>}
@@ -404,7 +412,7 @@ function GuestDesk({ state, navigation, say, cmd, busy }: {
       {m.direction === 'out' && <small>{phaseLabel(say, m.state)}</small>}
     </li>)}</ul>}
     {(state.phase === 'online' || state.phase === 'disconnected') && <form onSubmit={(e) => {
-      e.preventDefault(); void cmd('send', { text }).then((r) => { if (r.ok) setText(''); });
+      e.preventDefault(); const sent = text; void cmd('send', { text: sent }).then((r) => { if (r.ok) setText((current) => current === sent ? '' : current); });
     }} className="cqzComposer">
       <label>{say('发给主端', 'Send to host')}<textarea ref={composerRef} value={text} onChange={(e) => setText(e.target.value)} maxLength={650} /></label>
       <button className="cqzPrimary" type="submit" disabled={busy || state.phase !== 'online' || !text.trim()}>{say('发送', 'Send')}</button>
@@ -429,7 +437,7 @@ function PromptList({ rows, cmd, say, busy, roomName, openRoom }: {
     const labels = p.kind === 'ready' ? [say('就绪', 'Ready'), say('未就绪', 'Not ready')]
       : p.kind === 'vote' ? [say('同意', 'Yes'), say('反对', 'No')] : [say('确认收到', 'Confirm'), say('暂不确认', 'Decline')];
     const title = p.kind === 'ready' ? say('就绪请求', 'Ready check') : p.kind === 'vote' ? say('投票请求', 'Vote request') : say('请求确认', 'Confirmation request');
-    const status = ({ pending: say('待答复', 'Pending'), accepted: labels[0], declined: labels[1],
+    const status = ({ pending: say('待答复', 'Pending'), answering: say('等待对端确认', 'Waiting for acknowledgment'), accepted: labels[0], declined: labels[1],
       expired: say('已过期', 'Expired'), cancelled: say('已取消', 'Cancelled') })[p.phase];
     return <li key={p.id} id={'cqz-event-' + p.id} tabIndex={-1}>
       <strong>{roomName(p.roomId)} · {p.name}</strong> · {title} · {status}
