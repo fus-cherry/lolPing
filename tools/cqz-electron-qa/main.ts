@@ -46,19 +46,46 @@ const wait = async (fn: () => unknown | Promise<unknown>, name: string) => {
   const until=Date.now()+6500;
   while(!(await fn())) { if(Date.now()>until) throw Error(name); await new Promise<void>(r=>setTimeout(r,40)); }
 };
-const click = (w: BrowserWindow, str: string, prefix = false) => w.webContents.executeJavaScript(`(() => {
-  const t=${JSON.stringify(str)}, prefix=${prefix};
-  const b=[...document.querySelectorAll("button")].find(e=>prefix?(e.textContent||"").startsWith(t):e.textContent?.trim()===t);
-  if(!b||b.disabled)throw Error("Control absent or disabled "+t);
-  b.click();
-})()`);
-const type = (w: BrowserWindow, selector: string, value: string) => w.webContents.executeJavaScript(`(() => {
-  const e=document.querySelector(${JSON.stringify(selector)});
-  if(!e)throw Error("Field missing: "+${JSON.stringify(selector)});
-  const p=e instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
-  Object.getOwnPropertyDescriptor(p,"value").set.call(e,${JSON.stringify(value)});
-  e.dispatchEvent(new Event("input",{bubbles:true}));
-})()`);
+const role = (w: BrowserWindow) => w === H ? 'Host' : 'Guest';
+async function renderer<T>(w: BrowserWindow, action: string, expression: string): Promise<T> {
+  try {
+    const result = await w.webContents.executeJavaScript(`(() => {
+      try { return { ok:true, value: (${expression}) }; }
+      catch(e) { return { ok:false, error: e?.stack || String(e) }; }
+    })()`) as { ok: true; value: T } | { ok: false; error: string };
+    if (!result.ok) throw Error(result.error);
+    return result.value;
+  } catch (error) {
+    throw Error(`${role(w)} / ${action}: ${String(error)}`, { cause: error });
+  }
+}
+const click = async (w: BrowserWindow, str: string, prefix = false) => {
+  const action = 'click ' + str;
+  const evaluate = `(() => {
+    const t=${JSON.stringify(str)}, prefix=${prefix};
+    const b=[...document.querySelectorAll("button")].find(e=>prefix?(e.textContent||"").startsWith(t):e.textContent?.trim()===t);
+    if(!b || b.disabled || b.getClientRects().length === 0) return false;
+    b.click();
+    return true;
+  })()`;
+  // React renders after the async command resolves; wait for the actual enabled next control,
+  // and never repeat a click that has already been dispatched.
+  await wait(() => renderer<boolean>(w, action, evaluate), `${role(w)} / ${action}: no enabled visible button`);
+  console.log(`QA action: ${role(w)} / ${action}`);
+};
+const type = async (w: BrowserWindow, selector: string, value: string) => {
+  await wait(() => renderer<boolean>(w, 'find ' + selector,
+    `!!document.querySelector(${JSON.stringify(selector)})`), `${role(w)} / missing field ${selector}`);
+  const expression = `(() => {
+    const e=document.querySelector(${JSON.stringify(selector)});
+    const p=e instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(p,"value").set.call(e,${JSON.stringify(value)});
+    e.dispatchEvent(new Event("input",{bubbles:true}));
+    return true;
+  })()`;
+  await renderer<boolean>(w, 'input ' + selector, expression);
+  console.log(`QA action: ${role(w)} / input ${selector}`);
+};
 const textAppears = async (w: BrowserWindow, str: string) => (await state(w)).includes(str);
 async function check() {
   await app.whenReady(); app.dock?.hide();
@@ -68,6 +95,12 @@ async function check() {
   await host.listen(ip,identity);
   const options={show:false,width:1000,height:680,webPreferences:{offscreen:true,preload:join(__dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}};
   H=new BrowserWindow(options); A=new BrowserWindow(options);
+  for (const w of [H, A]) {
+    w.webContents.on('render-process-gone', (_e, info) => console.error(`QA renderer ${role(w)} exited: ${info.reason}`));
+    w.webContents.on('console-message', (details) => {
+      if (details.level === 'error') console.error(`QA renderer ${role(w)}: ${details.message}`);
+    });
+  }
   await Promise.all([H.loadFile(join(__dirname,'index.html')),A.loadFile(join(__dirname,'index.html'))]);
   await wait(async()=>await textAppears(H!,'新建房间')&&await textAppears(A!,'加入房间'),'role entry points');
   assert.ok(!await textAppears(A,'新建房间'));
@@ -93,7 +126,12 @@ async function check() {
     throw e; }
   for(const row of desk.snapshot().inbox) if(row.kind==='join'&&row.roomId===front.id) assert.ok(host.decide(row.roomId,row.request.roomEpoch,row.id,true));
   await wait(()=>a.snapshot().phase==='online'&&b.snapshot().phase==='online','front peers approved');
-  await H.webContents.executeJavaScript("[...document.querySelectorAll('.cqzRoom button')].find(b=>b.querySelector('b')?.textContent==='前台').click()");
+  await wait(() => renderer<boolean>(H!, 'open front room', `(() => {
+    const button = [...document.querySelectorAll('.cqzRoom button')].find(b=>b.querySelector('b')?.textContent==='前台');
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;
+  })()`), 'Host / open front room');
   await wait(()=>textAppears(H!,'草稿 · 前台'),'front draft textarea');
   await type(H,'.cqzComposer textarea','前台未发送的内容');
   await H.webContents.executeJavaScript("document.querySelector('.cqzComposer textarea').setSelectionRange(2,4)");
@@ -107,7 +145,7 @@ async function check() {
   desk.setTask(row.id,true);
   await wait(()=>textAppears(H!,'仓库已经到货'),'warehouse item in inbox');
   await click(H,'回复');
-  assert.ok(await textAppears(H,'仓库 → 仓库 C'));
+  await wait(() => textAppears(H!, '仓库 → 仓库 C'), 'warehouse reply composer');
   await type(H,'textarea[aria-label=快速回复]','仓库收到');
   await click(H,'发送回复');
   await wait(()=>c.snapshot().history.some(r=>r.direction==='in'&&r.text==='仓库收到'),'reply to warehouse only');

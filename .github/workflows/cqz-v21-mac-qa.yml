@@ -32,4 +32,5 @@ jobs:
       - name: Offscreen Electron room and TLS scenarios
         run: node tools/cqz-electron-qa/run.mjs
       - name: Full macOS regression suite
+        if: ${{ !cancelled() }}
         run: npm test
