@@ -1,0 +1,32 @@
+.cqzDesk { border: 1px solid var(--colorNeutralStroke2); padding: 12px; border-radius: 12px; min-width: 0; }
+.cqzDesk h3, .cqzDesk h4, .cqzDesk p { margin: 6px 0; overflow-wrap: anywhere; }
+.cqzHead, .cqzTabs, .cqzInline { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.cqzHead { justify-content: space-between; margin-bottom: 8px; }
+.cqzHead strong { font-size: 18px; }
+.cqzTabs { margin-bottom: 7px; }
+.cqzDesk button { padding: 5px 8px; border: 1px solid var(--colorNeutralStroke2); border-radius: 6px; background: var(--colorNeutralBackground2); color: var(--colorNeutralForeground1); font: inherit; }
+.cqzDesk .cqzPrimary, .cqzDesk button[aria-pressed="true"], .cqzDesk button[aria-current] { background: var(--colorBrandBackground); color: var(--colorNeutralForegroundOnBrand); }
+.cqzDesk button:disabled { opacity: .55; }
+.cqzDesk input:not([type=checkbox]), .cqzDesk textarea, .cqzDesk select { color: var(--colorNeutralForeground1); background: var(--colorNeutralBackground1); font: inherit; padding: 6px; border-radius: 6px; border: 1px solid var(--colorNeutralStroke2); min-width: 0; max-width: 100%; }
+.cqzColumns { display: grid; grid-template-columns: minmax(115px, .75fr) minmax(180px, 1.55fr) minmax(85px, .65fr); gap: 8px; }
+.cqzColumns nav, .cqzColumns main, .cqzColumns aside { min-width: 0; }
+.cqzColumns nav { border-right: 1px solid var(--colorNeutralStroke2); padding-right: 6px; }
+.cqzRoom { display: flex; align-items: center; gap: 3px; margin-top: 4px; }
+.cqzRoom button { flex: 1; min-width: 0; overflow-wrap: anywhere; text-align: left; }
+.cqzRoom small { display: block; }
+.cqzEvents { list-style: none; padding: 0; max-height: 280px; overflow: auto; }
+.cqzEvents li { margin: 4px 0; padding: 5px 6px; border: 1px solid var(--colorNeutralStroke2); border-radius: 6px; overflow-wrap: anywhere; }
+.cqzEvents li strong + button { margin-left: 5px; }
+.cqzComposer { display: grid; gap: 5px; margin-top: 5px; }
+.cqzComposer fieldset label { display: block; }
+.cqzComposer textarea { width: 100%; min-height: 44px; resize: vertical; box-sizing: border-box; }
+.cqzWarning { color: var(--colorPaletteRedForeground1); }
+.cqzConfirm { border: 1px solid var(--colorNeutralStroke2); padding: 8px; display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+@media (max-width: 810px) {
+  .cqzColumns { grid-template-columns: minmax(92px,.8fr) minmax(150px,1.5fr); }
+  .cqzColumns aside { grid-column: 2; }
+}
+
+.cqzInvite { padding: 6px; display: grid; gap: 6px; border: 1px solid var(--colorNeutralStroke2); margin: 6px 0; }
+.cqzInvite textarea { display: block; width: 100%; box-sizing: border-box; overflow-wrap: anywhere; }
+.cqzInvite img { width: min(240px,100%); height: auto; }

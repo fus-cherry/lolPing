@@ -1,5 +1,7 @@
+import type { CqzReceivedSignal } from '../shared/cqz/signals';
+import { CqzRuntime } from './cqz/runtime';
 import {
-  app, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, powerMonitor, safeStorage, screen, shell, systemPreferences,
+  app, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, safeStorage, screen, shell, systemPreferences,
 } from 'electron';
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes, randomInt } from 'node:crypto';
@@ -48,7 +50,7 @@ import { RELAYS } from './relays';
 import { RelayTransport } from './relayTransport';
 import { OverlayManager, type AskClick, type AskRelease, type SharedEmote, type SharedPing } from './overlayManager';
 import {
-  assetPath, buildResourcePath, contextHelperPath, CQZ_BUILD_ID, CQZ_BUILD_ROLE, helperExePath, IS_LINUX, IS_MAC, IS_PORTABLE, linuxSetupScriptPath, PLATFORM,
+  assetPath, buildResourcePath, contextHelperPath, CQZ_BUILD_ID, CQZ_BUILD_PROTOCOL, CQZ_BUILD_ROLE, helperExePath, IS_LINUX, IS_MAC, IS_PORTABLE, linuxSetupScriptPath, PLATFORM,
   PORTABLE_DATA_DIR, settingsDir,
 } from './paths';
 import { deriveRoomKeys } from './roomCrypto';
@@ -106,6 +108,7 @@ if (IS_LINUX) {
 registerAppScheme();
 app.setAppUserModelId(CQZ_BUILD_ID ?? 'com.lolping.app');
 if (CQZ_BUILD_ROLE) {
+  if (CQZ_BUILD_PROTOCOL === 2) app.setName(CQZ_BUILD_ROLE === 'host' ? 'CQZ Host V2' : 'CQZ Guest V2');
   const data = settingsDir();
   mkdirSync(data, { recursive: true });
   app.setPath('userData', data);
@@ -244,6 +247,16 @@ function start(): void {
   }
   const store = new SettingsStore(settingsDir(), undefined, PLATFORM, { name: osUserName(), color: randomInt(8) });
   let settings = store.load();
+  const devDeskRole = !app.isPackaged && (process.env.CQZ_V2_ROLE === 'host' || process.env.CQZ_V2_ROLE === 'guest')
+    ? process.env.CQZ_V2_ROLE : undefined;
+  const deskRole = CQZ_BUILD_PROTOCOL === 2 ? CQZ_BUILD_ROLE : devDeskRole;
+  const cqzDesk = deskRole ? new CqzRuntime(deskRole, join(settingsDir(), 'cqz-desk-v2', deskRole), () => settings.displayName) : null;
+  const allowDeskSender = (event: { sender: Electron.WebContents; senderFrame: Electron.WebFrameMain | null }) =>
+    !!event.senderFrame && event.senderFrame === event.sender.mainFrame && event.sender === settingsWindow()?.webContents;
+  ipcMain.handle(SETTINGS_CH.cqzDeskState, (event) => allowDeskSender(event) ? cqzDesk?.snapshot() ?? null : null);
+  ipcMain.handle(SETTINGS_CH.cqzDeskCommand, (event, action: unknown, args: unknown) =>
+    allowDeskSender(event) && cqzDesk && featureOn(settings, 'rooms') ? cqzDesk.command(action, args) : { ok: false });
+  cqzDesk?.on('state', () => sendToSettings(SETTINGS_CH.cqzDeskChanged, cqzDesk.snapshot()));
   // An imported emote whose still is gone is dropped; normalising the shorter list repairs the wheel slots that used it.
   const kept = library.present(settings.customEmotes);
   if (kept.length !== settings.customEmotes.length) settings = store.update({ customEmotes: kept });
@@ -356,8 +369,8 @@ function start(): void {
     },
     announced: () => announcedEmoteHashes(settings.emoteWheel, settings.clickEmoteId),
     put: (hash, bytes) => void cache.put(hash, bytes),
-    routeOf: (peer) => cqz ? cqz.roomForPeer(peer)?.routeKind(peer) ?? null : room.routeKind(peer),
-    sendToLan: (peer, body) => (cqz ? cqz.roomForPeer(peer) : room)?.sendToLan(peer, body),
+    routeOf: (peer) => cqzDesk ? cqzDesk.hasAssetPeer(peer) ? 'lan' : null : cqz ? cqz.roomForPeer(peer)?.routeKind(peer) ?? null : room.routeKind(peer),
+    sendToLan: (peer, body) => cqzDesk ? cqzDesk.sendAsset(peer, body) : (cqz ? cqz.roomForPeer(peer) : room)?.sendToLan(peer, body),
     broadcastShared: (body) => room.broadcastShared(body),
     spareSharedToken: (keep) => room.spareSharedToken(keep),
   });
@@ -365,6 +378,10 @@ function start(): void {
   room.on('want', (w: Parameters<EmoteTransfer['onWant']>[0]) => transfer.onWant(w));
   room.on('chunk', (c: Parameters<EmoteTransfer['onChunk']>[0]) => transfer.onChunk(c));
   room.on('memberGone', (peer: string) => transfer.memberGone(peer));
+  cqzDesk?.on('assets', (peer: string, hashes: string[]) => transfer.announced(peer, hashes));
+  cqzDesk?.on('want', (w: Parameters<EmoteTransfer['onWant']>[0]) => transfer.onWant(w));
+  cqzDesk?.on('chunk', (c: Parameters<EmoteTransfer['onChunk']>[0]) => transfer.onChunk(c));
+  cqzDesk?.on('assetGone', (peer: string) => transfer.memberGone(peer));
   const roomState = (): RoomState => {
     const all = screen.getAllDisplays();
     return {
@@ -437,12 +454,12 @@ function start(): void {
       room: {
         joinClipboard: () => {
           void clipboardCode().then((code) => {
-            if (cqz) openSettingsWindow('room');
+            if (cqz || cqzDesk) openSettingsWindow('room');
             else if (code) void room.join(code);
             else overlays.toast(text().toastNoCode, text().toastNoCodeBody);
           });
         },
-        create: () => { if (cqz) openSettingsWindow('room'); else void room.create(); },
+        create: () => { if (cqz || cqzDesk) openSettingsWindow('room'); else void room.create(); },
         copyCode: copyRoomCode,
         setMuted: (on) => store.update({ roomMuted: on }),
         leave: () => room.leave(),
@@ -495,6 +512,7 @@ function start(): void {
   // The room keys (Alt+T and the panel key) are the helper's only while a room is active, so they reach other apps otherwise.
   let live = liveKeys(settings, { active: false }, enabled);
   const currentLiveKeys = () => {
+    if (cqzDesk) return liveKeys(settings, { active: cqzDesk.quickComposeAvailable() }, enabled);
     const legacy = liveKeys(settings, { active: room.state().phase === 'active' }, enabled);
     if (!cqz) return legacy;
     const { text } = liveKeys(settings, { active: cqz.audience().kind !== 'offline' }, enabled);
@@ -511,11 +529,29 @@ function start(): void {
     const next = currentLiveKeys();
     if (next.text !== live.text || next.panel !== live.panel) sendConfig();
   });
+  cqzDesk?.on('state', () => {
+    if (quitting) return;
+    const next = currentLiveKeys();
+    if (next.text !== live.text || next.panel !== live.panel) sendConfig();
+  });
   overlays.on('displays', pushRoom);
   room.on('remotePing', (p) => overlays.spawnRemote(p));
+  cqzDesk?.on('signal', (p: CqzReceivedSignal) => {
+    if (!enabled || settings.roomMuted || !featureOn(settings, 'rooms')) return;
+    const signal = p.signal;
+    const target = roomDeps.resolveTarget(signal.d);
+    if (!target) return;
+    const pos = { displayId: target.displayId, x: signal.x * target.width, y: signal.y * target.height };
+    const tag = { name: p.name, color: 0, rgb: null };
+    if (signal.kind === 'ping') overlays.spawnRemote({ ...pos, id: signal.id, tag });
+    else if (featureOn(settings, 'emotes')) overlays.spawnRemoteEmote({
+      ...pos, ref: signal.ref, fx: signal.fx, snd: signal.sound, peer: p.roomId + ':' + p.actorId, tag,
+    });
+  });
   overlays.on('shared', (p: SharedPing) => {
     const shared = toShared(overlays.numbered(), p.displayId, p.x, p.y);
-    if (shared) (cqz ?? room).sendPing(p.id, shared);
+    if (shared && cqzDesk && featureOn(settings, 'rooms')) cqzDesk.sendSignal({ kind: 'ping', id: p.id, ...shared });
+    else if (shared && !cqzDesk) (cqz ?? room).sendPing(p.id, shared);
   });
   room.on('remoteEmote', (p) => {
     if (featureOn(settings, 'emotes')) overlays.spawnRemoteEmote(p);
@@ -524,7 +560,8 @@ function start(): void {
     const shared = toShared(overlays.numbered(), p.displayId, p.x, p.y);
     // The effect and the League sound ride on the message, so friends get the sender's picks even before they have the image.
     const custom = settings.customEmotes.find((c) => c.id === p.ref);
-    if (shared) (cqz ?? room).sendEmote(p.ref, shared, custom?.fx, custom?.leagueSound);
+    if (shared && cqzDesk && featureOn(settings, 'rooms')) cqzDesk.sendSignal({ kind: 'emote', ref: p.ref, fx: custom?.fx, sound: custom?.leagueSound, ...shared });
+    else if (shared && !cqzDesk) (cqz ?? room).sendEmote(p.ref, shared, custom?.fx, custom?.leagueSound);
   });
   // This session's room lines: members' text and alive lines while the text feature is on, and our own.
   const history = new RoomHistory(() => refreshRoster());
@@ -533,6 +570,14 @@ function start(): void {
     history,
     now: Date.now,
   };
+  cqzDesk?.on('message', (p: { roomId: string; actorId: string; name: string; text: string }) => {
+    if (!enabled || settings.roomMuted || !featureOn(settings, 'roomText')) return;
+    const ref = resolveTarget(overlays.numbered(), 1);
+    if (!ref) return;
+    postLine(lineDeps, { kind: 'text', owner: p.roomId + ':' + p.actorId,
+      tag: { name: p.name, color: 0, rgb: null }, displayId: ref.id,
+      x: ref.bounds.width * .5, y: ref.bounds.height * .22, text: p.text });
+  });
   let stopRoomText: (() => void) | null = null;
   const syncRoomText = (): void => {
     const on = featureOn(settings, 'roomText');
@@ -772,6 +817,12 @@ function start(): void {
     syncSuspended();
   });
   const openText = (): void => {
+    if (cqzDesk) {
+      if (!enabled || !featureOn(settings, 'roomText') || !cqzDesk.quickComposeAvailable()) return;
+      cqzDesk.navigate('rooms', undefined, true);
+      openSettingsWindow('room');
+      return;
+    }
     if (!live.text || textOpen || capturing) return;
     const audience = cqz?.audience() ?? null;
     if (audience?.kind === 'offline') {
@@ -841,7 +892,7 @@ function start(): void {
   ipcMain.handle(SETTINGS_CH.cqz, async (event, action: unknown, arg: unknown): Promise<CqzState> => {
     if (settingsWindow()?.webContents !== event.sender) return { role: null, pairs: [], error: true };
     if (action === 'get') return cqzState();
-    if (!featureOn(settings, 'rooms')) return { ...cqzState(), error: true };
+    if (cqzDesk || !featureOn(settings, 'rooms')) return { ...cqzState(), error: true };
     let ok = true;
     if (action === 'host' || action === 'guest') { setCqzRole(action); ok = cqz?.role === action; }
     else if (action === 'exit' && !CQZ_BUILD_ROLE && cqz && !cqz.state().length) {
@@ -877,7 +928,10 @@ function start(): void {
     else if (ev.type === 'textRequested') openText();
     else if (ev.type === 'panel') {
       if (!ev.show) panels.hideRoster();
-      else if (live.panel) panels.showRoster(screen.getCursorScreenPoint(), panelState('roster', null));
+      else if (cqzDesk && live.panel) {
+        cqzDesk.navigate('rooms');
+        openSettingsWindow('room');
+      } else if (live.panel) panels.showRoster(screen.getCursorScreenPoint(), panelState('roster', null));
     } else if (ev.type === 'ready') {
       // A restarted helper starts unsuspended: re-apply an active key capture.
       if (capturing || textOpen || wordsOpen) syncSuspended();
@@ -1283,7 +1337,7 @@ function start(): void {
       || !sameTagRgb(s.tagColorCustom, previous.tagColorCustom)
       || featureOn(s, 'roomText') !== featureOn(previous, 'roomText')
       || featureOn(s, 'roomVotes') !== featureOn(previous, 'roomVotes')
-    ) { room.profileChanged(); cqz?.updateProfile(); }
+    ) { room.profileChanged(); cqz?.updateProfile(); cqzDesk?.setAssets(featureOn(settings, 'emotes') ? announcedEmoteHashes(settings.emoteWheel, settings.clickEmoteId) : []); }
     if (featureOn(s, 'rooms') !== featureOn(previous, 'rooms')) {
       if (!featureOn(s, 'rooms')) { room.leave(); cqz?.close(); }
       tray.setRoomsShown(featureOn(s, 'rooms'));
@@ -1294,7 +1348,7 @@ function start(): void {
       pushRoom();
     }
     if (s.allowInternet !== previous.allowInternet) {
-      room.setInternetAllowed(s.allowInternet);
+      room.setInternetAllowed(!cqzDesk && s.allowInternet);
       pushRoom();
     }
     // A portable build never registers itself: its path changes with the drive letter, and nothing uninstalls the entry.
@@ -1366,8 +1420,8 @@ function start(): void {
       : undefined,
     room: {
       state: roomState,
-      create: () => cqz ? Promise.resolve() : room.create(),
-      join: (t) => cqz ? Promise.resolve({ ok: false, error: 'failed' }) : room.join(t),
+      create: () => cqz || cqzDesk ? Promise.resolve() : room.create(),
+      join: (t) => cqz || cqzDesk ? Promise.resolve({ ok: false, error: 'failed' }) : room.join(t),
       leave: () => room.leave(),
       mute: (peer, on) => room.muteMember(peer, on),
       clipboardCode,
@@ -1445,10 +1499,58 @@ function start(): void {
   else waitForAccess();
   pushStatus();
   syncRoomFlags();
-  room.setInternetAllowed(settings.allowInternet);
+  room.setInternetAllowed(!cqzDesk && settings.allowInternet);
   pushRoom();
   const initialCqzRole = CQZ_BUILD_ROLE ?? settings.cqzRole;
-  if (initialCqzRole) setCqzRole(initialCqzRole);
+  if (cqzDesk) {
+    const seenDeskAlerts = new Set<string>();
+    let lastDeskAlert = 0;
+    const openDesk = (view: 'rooms' | 'inbox', roomId?: string) => {
+      cqzDesk.navigate(view, roomId); openSettingsWindow('room');
+    };
+    const refreshDeskTray = (): void => {
+      const desk = cqzDesk.snapshot();
+      const zh = resolveLang(settings.language, app.getLocale()).startsWith('zh');
+      const open = openDesk;
+      if (desk.role === 'guest') {
+        tray.setDesk(zh ? 'CQZ 客端' : 'CQZ Guest', desk.guest.phase, [
+          { label: zh ? '加入房间 / 会话' : 'Join room / conversation', click: () => open('rooms') },
+        ]);
+        return;
+      }
+      const count = desk.inbox.filter((r) => r.kind === 'join' ? r.request.phase === 'pending' : r.task).length +
+        (desk.prompts ?? []).filter((r) => r.direction === 'in' && r.phase === 'pending').length;
+      const rooms = desk.rooms.filter((r) => r.pinned && r.phase !== 'archived').slice(0, 8);
+      const incoming = [
+        ...desk.inbox.filter((r) => r.kind === 'join' && r.request.phase === 'pending'),
+        ...(desk.prompts ?? []).filter((r) => r.direction === 'in' && r.phase === 'pending'),
+      ];
+      const fresh = incoming.filter((r) => !seenDeskAlerts.has(r.id));
+      for (const r of fresh) seenDeskAlerts.add(r.id);
+      for (const id of seenDeskAlerts) if (!incoming.some((r) => r.id === id)) seenDeskAlerts.delete(id);
+      const notify = fresh.find((r) => desk.rooms.some((room) => room.id === r.roomId && !room.muted));
+      if (notify && Notification.isSupported() && enabled && !settings.roomMuted && !desk.focusMode &&
+        !settingsWindow()?.isFocused() && Date.now() - lastDeskAlert > 5000) {
+        lastDeskAlert = Date.now();
+        const label = desk.rooms.find((r) => r.id === notify.roomId)?.name ?? 'CQZ';
+        const toast = new Notification({ title: 'CQZ · ' + label,
+          body: zh ? '有新事项，请在收件台处理。' : 'A new request is in the inbox.', silent: true });
+        toast.on('click', () => openDesk('inbox', notify.roomId));
+        toast.show();
+      }
+      tray.setDesk(zh ? 'CQZ 主端' : 'CQZ Host', JSON.stringify([count, desk.focusMode, rooms.map((r) => [r.id, r.name])]), [
+        { label: zh ? '房间概览' : 'Rooms', click: () => open('rooms') },
+        { label: (zh ? '收件台 · ' : 'Inbox · ') + count, click: () => open('inbox') },
+        { label: zh ? '专注提醒' : 'Quiet alerts', type: 'checkbox', checked: desk.focusMode === true, click: (item) => cqzDesk.focusMode(item.checked) },
+        ...rooms.map((r) => ({ label: r.name, click: () => open('rooms', r.id) })),
+      ]);
+    };
+    cqzDesk.on('state', refreshDeskTray);
+    refreshDeskTray();
+    cqzDesk.setAssets(featureOn(settings, 'emotes') ? announcedEmoteHashes(settings.emoteWheel, settings.clickEmoteId) : []);
+    void cqzDesk.start(); openSettingsWindow('room');
+  }
+  else if (initialCqzRole) setCqzRole(initialCqzRole);
   else if (settings.rejoinRoom && settings.lastRoomCode && featureOn(settings, 'rooms')) void room.join(settings.lastRoomCode);
   if (IS_MAC) {
     // A menu bar app: open settings only when there is something to do, otherwise point at the menu bar icon.
@@ -1469,6 +1571,7 @@ function start(): void {
     event.preventDefault();
     updater?.stop(); // aborts a download and drops a check in flight; an install that is quitting the app is left alone
     cqz?.close();
+    const deskClosed = cqzDesk?.close();
     room.quit(); // says bye, so the others see "left" instead of waiting for a timeout
     transfer.stop();
     stopWaitingForAccess();
@@ -1476,7 +1579,7 @@ function start(): void {
     tray.destroy();
     panels.destroy();
     overlays.destroy();
-    void Promise.allSettled([bridge.stop(), store.flush(), lan.whenClosed(), relay.whenClosed(), mateStopped])
+    void Promise.allSettled([bridge.stop(), store.flush(), lan.whenClosed(), relay.whenClosed(), mateStopped, deskClosed])
       .then(() => app.exit(0));
   });
 }

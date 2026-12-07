@@ -52,9 +52,10 @@ export const PORTABLE_DATA_DIR: string | null = portableDataDir({
 export const IS_PORTABLE = PORTABLE_DATA_DIR !== null;
 
 /** Settings, emotes and caches: Electron's appData/lolPing for an installed build, the `data` folder beside a portable one. */
-export const CQZ_BUILD_ROLE = IS_MAC && app.isPackaged
-  ? parseCqzBuildRole(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')) : null;
-export const CQZ_BUILD_ID = CQZ_BUILD_ROLE ? `com.fuscherry.cqz.${CQZ_BUILD_ROLE}` : null;
+const packagedManifest = IS_MAC && app.isPackaged ? readFileSync(join(app.getAppPath(), 'package.json'), 'utf8') : null;
+export const CQZ_BUILD_ROLE = packagedManifest ? parseCqzBuildRole(packagedManifest) : null;
+export const CQZ_BUILD_PROTOCOL: 1 | 2 = CQZ_BUILD_ROLE && packagedManifest && JSON.parse(packagedManifest)?.cqzBuildProtocol === 2 ? 2 : 1;
+export const CQZ_BUILD_ID = CQZ_BUILD_ROLE ? `com.fuscherry.cqz.${CQZ_BUILD_ROLE}${CQZ_BUILD_PROTOCOL === 2 ? '.v2' : ''}` : null;
 export const settingsDir = (): string =>
   PORTABLE_DATA_DIR ?? join(app.getPath('appData'), CQZ_BUILD_ROLE ? `CQZ-${CQZ_BUILD_ROLE}` : 'lolPing');
 

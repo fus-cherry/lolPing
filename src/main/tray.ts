@@ -83,6 +83,9 @@ export class AppTray {
   private room: TrayRoom = { code: null, count: 0, muted: false };
   private update: TrayUpdate = null;
   private roomsShown = true;
+  private deskMenu: MenuItemConstructorOptions[] | null = null;
+  private deskTitle = '';
+  private deskSignature = '';
   private teammate: TrayTeammate = null;
   private destroyed = false;
 
@@ -143,6 +146,14 @@ export class AppTray {
     this.render();
   }
 
+  setDesk(title: string, signature: string, items: MenuItemConstructorOptions[]): void {
+    if (this.destroyed || (this.deskTitle === title && this.deskSignature === signature)) return;
+    this.deskTitle = title;
+    this.deskSignature = signature;
+    this.deskMenu = items;
+    this.render();
+  }
+
   setTeammate(teammate: TrayTeammate): void {
     if (this.destroyed) return;
     const m = this.teammate;
@@ -189,7 +200,7 @@ export class AppTray {
     });
     if (failed) items.push({ label: t.trayRestart, click: () => this.handlers.retryHelper() });
     items.push({ type: 'separator' });
-    if (this.roomsShown) items.push({ label: t.trayRoom, submenu: this.roomMenu() });
+    if (this.roomsShown) items.push({ label: this.deskMenu ? this.deskTitle : t.trayRoom, submenu: this.deskMenu ?? this.roomMenu() });
     items.push(...this.teammateItems());
     items.push(
       { label: t.traySettings, click: () => this.handlers.openSettings() },

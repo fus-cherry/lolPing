@@ -34,6 +34,11 @@ const api: SettingsApi = {
   openAccessibility: () => ipcRenderer.invoke(SETTINGS_CH.openAccessibility),
   linuxSetup: () => ipcRenderer.invoke(SETTINGS_CH.linuxSetup),
   getRoom: () => ipcRenderer.invoke(SETTINGS_CH.roomGet),
+  cqzDesk: {
+    state: () => ipcRenderer.invoke(SETTINGS_CH.cqzDeskState),
+    command: (action, arg) => ipcRenderer.invoke(SETTINGS_CH.cqzDeskCommand, action, arg),
+    onState: (cb) => subscribe(SETTINGS_CH.cqzDeskChanged, cb),
+  },
   cqz: (action, arg) => ipcRenderer.invoke(SETTINGS_CH.cqz, action, arg),
   onCqz: (cb) => subscribe(SETTINGS_CH.cqzChanged, cb),
   onRoom: (cb) => subscribe(SETTINGS_CH.roomChanged, cb),

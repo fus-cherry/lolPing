@@ -1,3 +1,4 @@
+import type { CqzDeskApi } from './cqz/desk';
 import type { EmoteArt, EmoteFile, EmoteRef, ImportResult, SoundResult } from './emotes';
 import type { Lang } from './i18n';
 import type { CqzAction, CqzState, LanRecipient } from './lanRecipients';
@@ -283,6 +284,7 @@ export interface RunningApp {
 
 /** window.settingsApi in the settings renderer. */
 export interface SettingsApi {
+  cqzDesk?: CqzDeskApi;
   readonly platform: Platform;
   getSettings(): Promise<Settings>;
   setSettings(patch: Partial<Settings>): Promise<SetSettingsResult>;

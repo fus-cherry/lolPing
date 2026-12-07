@@ -1,3 +1,5 @@
+import { Desk } from '../cqz/Desk';
+import { useDesk } from '../cqz/useDesk';
 import { Button, Dropdown, Input, Option, Slider, Spinner } from '@fluentui/react-components';
 import {
   ArrowSync24Regular, Chat24Regular, Color24Regular, Desktop24Regular, Globe24Regular, Image24Regular, Keyboard24Regular, Person24Regular,
@@ -5,7 +7,7 @@ import {
 } from '@fluentui/react-icons';
 import { useEffect, useRef, useState } from 'react';
 import { featureOn } from '../../../shared/features';
-import type { Strings } from '../../../shared/i18n';
+import { resolveLang, type Strings } from '../../../shared/i18n';
 import type { CqzAction, CqzState } from '../../../shared/lanRecipients';
 import { hotkeyParts, vkLabel } from '../../../shared/keys';
 import type { RoomMember, RoomState } from '../../../shared/room';
@@ -252,6 +254,7 @@ const textStyleLabel = (t: Strings, style: RoomTextStyle): string =>
 export function RoomSection({ settings: s, update, lengthUnit }: { settings: Settings; update: Update; lengthUnit: string }) {
   const t = useText();
   const room = useRoomState();
+  const desk = useDesk(api.cqzDesk);
   const [cqz, setCqz] = useState<CqzState | null>(null);
   useEffect(() => {
     let live = true;
@@ -290,8 +293,9 @@ export function RoomSection({ settings: s, update, lengthUnit }: { settings: Set
           </label>
         </div>
       </SettingRow>
-      {cqz && (cqz.role !== null || room.phase === 'idle') ? <CqzCard state={cqz} /> : null}
-      {!cqz?.role ? (room.phase === 'idle' ? <JoinCard /> : <InRoom room={room} allowInternet={s.allowInternet} />) : null}
+      {desk && api.cqzDesk ? <Desk state={desk} api={api.cqzDesk} zh={resolveLang(s.language, navigator.language).startsWith('zh')} /> :
+        cqz && (cqz.role !== null || room.phase === 'idle') ? <CqzCard state={cqz} /> : null}
+      {!desk && !cqz?.role ? (room.phase === 'idle' ? <JoinCard /> : <InRoom room={room} allowInternet={s.allowInternet} />) : null}
       <SwitchRow icon={<SpeakerMute24Regular />} title={t.roomMute} description={t.roomMuteDesc}
         checked={s.roomMuted} onChange={(v) => void update({ roomMuted: v })} />
       <SettingRow icon={<TopSpeed24Regular />} title={t.roomLimit} description={t.roomLimitDesc} dim={s.roomMuted}>
@@ -301,7 +305,7 @@ export function RoomSection({ settings: s, update, lengthUnit }: { settings: Set
       </SettingRow>
       <SwitchRow icon={<Image24Regular />} title={t.friendEmotes} description={t.friendEmotesDesc}
         checked={s.friendEmotes} onChange={(v) => void update({ friendEmotes: v })} />
-      {!cqz?.role ? (
+      {!desk && !cqz?.role ? (
         <SwitchRow icon={<Globe24Regular />} title={t.roomInternet} description={t.roomInternetDesc}
           checked={s.allowInternet} onChange={(v) => void update({ allowInternet: v })} />
       ) : null}
