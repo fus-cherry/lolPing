@@ -1,6 +1,7 @@
 import { globalShortcut, ipcMain, shell } from 'electron';
 import { isCustomRef, isEmoteFx, isEmoteRefShape, type CustomEmote, type EmoteRef, type ImportResult, type SoundResult } from '../shared/emotes';
 import { cqzLocalReserved } from '../shared/cqz/localKeys';
+import { readRoomKeys } from '../shared/cqz/roomKeys';
 import type { Strings } from '../shared/i18n';
 import {
   SETTINGS_CH, TEAMMATE_HISTORY_OPS, type About, type AppStatus, type CheckAgentResult, type CheckKeyResult, type LinuxSetupResult,
@@ -39,6 +40,7 @@ export interface SettingsIpcDeps {
   retryHelper(): void;
   setCapturing(on: boolean): void;
   appLocalInput?: boolean;
+  allowRoomKeyEditing?: boolean;
   /** Hides the settings window for three seconds, then names the app that stayed in front; the capture button asks. */
   captureForegroundApp(): Promise<string | null>;
   /** The apps the user can switch to, with icons; the app-exception list's dropdown asks. */
@@ -126,6 +128,13 @@ export function registerSettingsIpc(d: SettingsIpcDeps): void {
   ipcMain.handle(SETTINGS_CH.get, () => d.store.get());
   ipcMain.handle(SETTINGS_CH.set, (_e, raw: unknown): SetSettingsResult => {
     const patch = rendererPatch(raw);
+    const current = d.store.get();
+    if (Object.prototype.hasOwnProperty.call(patch, 'cqzRoomKeys')) {
+      const preferred = readRoomKeys(patch.cqzRoomKeys, [patch.toggleHotkey ?? current.toggleHotkey, patch.textHotkey ?? current.textHotkey]);
+      if (!d.allowRoomKeyEditing || !preferred) return { ok: false, error: d.text().shortcutClash, settings: current };
+      patch.cqzRoomKeys = preferred;
+    }
+    const roomKeys = d.allowRoomKeyEditing ? patch.cqzRoomKeys ?? current.cqzRoomKeys : undefined;
     if (panelKeyClashes(d.store.get(), patch, d.platform)) {
       return { ok: false, error: d.text().panelKeyClash, settings: d.store.get() };
     }
@@ -140,7 +149,7 @@ export function registerSettingsIpc(d: SettingsIpcDeps): void {
         return { ok: false, error: d.text().shortcutClash, settings: d.store.get() };
       }
       const error = d.appLocalInput
-        ? cqzLocalReserved(patch.toggleHotkey) ? d.text().hotkeyTaken(hotkeyLabel(patch.toggleHotkey, d.platform)) : null
+        ? cqzLocalReserved(patch.toggleHotkey, roomKeys) ? d.text().hotkeyTaken(hotkeyLabel(patch.toggleHotkey, d.platform)) : null
         : hotkeyConflict(patch.toggleHotkey, d.store.get().toggleHotkey, d.text(), d.platform);
       if (error) return { ok: false, error, settings: d.store.get() };
     }
@@ -149,7 +158,7 @@ export function registerSettingsIpc(d: SettingsIpcDeps): void {
         return { ok: false, error: d.text().shortcutClash, settings: d.store.get() };
       }
       const error = d.appLocalInput
-        ? cqzLocalReserved(patch.textHotkey) ? d.text().hotkeyTaken(hotkeyLabel(patch.textHotkey, d.platform)) : null
+        ? cqzLocalReserved(patch.textHotkey, roomKeys) ? d.text().hotkeyTaken(hotkeyLabel(patch.textHotkey, d.platform)) : null
         : hotkeyConflict(patch.textHotkey, d.store.get().textHotkey, d.text(), d.platform);
       if (error) return { ok: false, error, settings: d.store.get() };
     }

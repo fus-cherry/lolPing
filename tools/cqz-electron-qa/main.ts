@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
+import { MOD } from '../../src/shared/keys';
 import { TEXT_CH } from '../../src/shared/ipc';
 import { chooseRoomShortcut, parseRoomShortcut } from '../../src/shared/cqz/roomKeys';
 import { CqzDesk } from '../../src/main/cqz/desk';
@@ -100,6 +101,7 @@ async function checkKeyboardChat(front: string, back: string) {
   assert.equal(options.length, 2);
   ipcMain.handle(TEXT_CH.strings, (e) => e.sender === w.webContents ? {
     placeholder: 'Test', hint: '', scope: '当前：前台', composeBeforePicking: true, allowRoomSwitch: true,
+    roomKeys: { slotMods: MOD.ctrl | MOD.alt, previous: { mods: MOD.ctrl | MOD.alt, vk: 0x21 }, next: { mods: MOD.ctrl | MOD.alt, vk: 0x22 } },
     recipients: { options, label: '前台名单', all: '全选' }, draft: '键盘草稿',
   } : null);
   ipcMain.on(TEXT_CH.draft, (e, draft: string) => { if (e.sender === w.webContents) drafted = draft; });
@@ -123,8 +125,9 @@ async function checkKeyboardChat(front: string, back: string) {
   await renderer(w, 'focus message', "document.querySelector('#message').focus()");
   await type(w, '#message', '键盘选择后发送');
   await wait(() => drafted === '键盘选择后发送', 'draft did not reach test IPC');
-  await key('2', { code: 'Digit2', metaKey: true, isComposing: true });
-  await key('2', { code: 'Digit2', metaKey: true });
+  await key('2', { code: 'Digit2', metaKey: true }); // old default no longer participates
+  await key('2', { code: 'Digit2', ctrlKey: true, altKey: true, isComposing: true });
+  await key('2', { code: 'Digit2', ctrlKey: true, altKey: true });
   await wait(() => moved.length === 1, 'keyboard room switch missing');
   assert.deepEqual(moved, [{ room: back, draft: '键盘选择后发送' }]);
   assert.equal(sent.length, 0);
@@ -133,7 +136,7 @@ async function checkKeyboardChat(front: string, back: string) {
   await key('Enter', { isComposing: true }); await key('Enter');
   await wait(() => sent.length === 1, 'send after keyboard target selection');
   assert.deepEqual(sent, [{ text: '键盘选择后发送', list: [options[1].id] }]);
-  console.log('PASS offscreen Electron keyboard: visible room, slot change with draft, no IME send, Tab/arrows/Space and one exact recipient.');
+  console.log('PASS offscreen Electron keyboard: visible room, customized slot change with draft, no IME send, Tab/arrows/Space and one exact recipient.');
 }
 
 async function check() {

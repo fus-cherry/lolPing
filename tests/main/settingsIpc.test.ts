@@ -10,6 +10,7 @@ import { SecretStore, type Crypto } from '../../src/main/teammate/secrets';
 import { ProviderError } from '../../src/main/teammate/providers/types';
 import { strings } from '../../src/shared/i18n';
 import { SETTINGS_CH } from '../../src/shared/ipc';
+import { DEFAULT_CQZ_ROOM_KEYS } from '../../src/shared/cqz/roomKeys';
 import { MOD } from '../../src/shared/keys';
 import type { AgentProfile, BuiltinProfile } from '../../src/shared/teammate/settings';
 import type { UpdateState } from '../../src/shared/update';
@@ -17,11 +18,12 @@ import type { UpdateState } from '../../src/shared/update';
 const h = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, ...args: unknown[]) => unknown>(),
   opened: [] as string[],
+  registerGlobal: vi.fn(() => true),
 }));
 
 vi.mock('electron', () => ({
   ipcMain: { handle: (channel: string, fn: (event: unknown, ...args: unknown[]) => unknown) => h.handlers.set(channel, fn) },
-  globalShortcut: { register: () => true, unregister: () => undefined },
+  globalShortcut: { register: h.registerGlobal, unregister: () => undefined },
   shell: { openExternal: async (url: string) => void h.opened.push(url) },
   net: {},
   protocol: {},
@@ -43,6 +45,7 @@ const call = (channel: string, ...args: unknown[]): Promise<unknown> => Promise.
 beforeEach(() => {
   h.handlers.clear();
   h.opened.length = 0;
+  h.registerGlobal.mockClear();
   const dir = mkdtempSync(join(tmpdir(), 'lolping-ipc-'));
   store = new SettingsStore(dir, 60_000);
   store.load();
@@ -266,6 +269,7 @@ describe('update IPC', () => {
       { phase: 'installing', version: '0.5.1' },
     ] as UpdateState[]) {
       h.opened.length = 0;
+  h.registerGlobal.mockClear();
       registerWith(fakeUpdate(state, NOTES));
       await call(SETTINGS_CH.updateOpenRelease);
       expect(h.opened, state.phase).toEqual([NOTES]);
@@ -279,6 +283,7 @@ describe('update IPC', () => {
       { phase: 'error', message: 'x', retry: 'check' },
     ] as UpdateState[]) {
       h.opened.length = 0;
+  h.registerGlobal.mockClear();
       registerWith(fakeUpdate(state, null));
       await call(SETTINGS_CH.updateOpenRelease);
       expect(h.opened, state.phase).toEqual(['https://github.com/fus-cherry/lolPing/releases/latest']);
@@ -539,4 +544,29 @@ describe('Linux setup IPC', () => {
     expect(await first).toEqual({ ok: true });
     expect(run).toHaveBeenCalledOnce();
   });
+});
+
+it('lets only the local CQZ host rebind shortcuts, rejects collisions, saves across restart, and never probes global keys', async () => {
+  const keys = { slotMods: MOD.ctrl | MOD.alt, previous: { mods: MOD.ctrl | MOD.alt, vk: 0x21 },
+    next: { mods: MOD.ctrl | MOD.alt, vk: 0x22 } };
+  expect(await call(SETTINGS_CH.set, { cqzRoomKeys: keys })).toMatchObject({ ok: false });
+  h.handlers.clear();
+  registerSettingsIpc({ store, library, text: () => strings('en'), platform: 'mac', room: {}, appLocalInput: true,
+    allowRoomKeyEditing: true } as unknown as SettingsIpcDeps);
+  expect(await call(SETTINGS_CH.set, { cqzRoomKeys: { ...keys, previous: keys.next } })).toMatchObject({ ok: false });
+  expect(await call(SETTINGS_CH.set, { cqzRoomKeys: { ...keys, previous: store.get().textHotkey } })).toMatchObject({ ok: false });
+  expect(await call(SETTINGS_CH.set, { cqzRoomKeys: { ...keys, slotMods: MOD.win | MOD.shift } })).toMatchObject({ ok: false });
+  expect(store.get().cqzRoomKeys).toEqual(DEFAULT_CQZ_ROOM_KEYS);
+  expect(await call(SETTINGS_CH.set, { cqzRoomKeys: keys })).toMatchObject({ ok: true });
+  expect(await call(SETTINGS_CH.set, { textHotkey: { mods: keys.slotMods, vk: 0x33 } })).toMatchObject({ ok: false });
+  expect(await call(SETTINGS_CH.set, { toggleHotkey: keys.previous })).toMatchObject({ ok: false });
+  // The old Command+3 slot is no longer assigned and can be used by chat if requested.
+  expect(await call(SETTINGS_CH.set, { textHotkey: { mods: MOD.win, vk: 0x33 } })).toMatchObject({ ok: true });
+  expect(await call(SETTINGS_CH.set, { cqzRoomKeys: DEFAULT_CQZ_ROOM_KEYS })).toMatchObject({ ok: false });
+  await store.flush();
+  expect(new SettingsStore(store.dir, 60_000, 'mac').load().cqzRoomKeys).toEqual(keys);
+  expect(await call(SETTINGS_CH.set, { textHotkey: { mods: MOD.alt, vk: 0x54 } })).toMatchObject({ ok: true });
+  expect(await call(SETTINGS_CH.set, { cqzRoomKeys: DEFAULT_CQZ_ROOM_KEYS })).toMatchObject({ ok: true });
+  expect(store.get().cqzRoomKeys).toEqual(DEFAULT_CQZ_ROOM_KEYS);
+  expect(h.registerGlobal).not.toHaveBeenCalled();
 });

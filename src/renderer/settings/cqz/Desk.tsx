@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CqzDeskApi, CqzDeskReply, CqzDeskState, CqzPromptKind, CqzPrompt, DeskAudience, DeskInbox, DeskSelection } from '../../../shared/cqz/desk';
-import { switchableRooms } from '../../../shared/cqz/roomKeys';
+import { DEFAULT_CQZ_ROOM_KEYS, roomKeyLabel, switchableRooms, type CqzRoomKeys } from '../../../shared/cqz/roomKeys';
+import { hotkeyLabel } from '../../../shared/keys';
 import { composingKey, firstRecipient, navigateRecipients } from '../../cqzInput';
 import './desk.css';
 
@@ -40,7 +41,7 @@ const errors = (say: Say, err: string): string => ({
   roomPaused: say('该房间暂不接收新成员', 'This room is not accepting new members'),
 }[err] ?? say('操作未完成，请检查连接或重试', 'The action could not complete. Try again.'));
 
-export function Desk({ state, api, zh, roomShortcuts = false }: { state: CqzDeskState; api: CqzDeskApi; zh: boolean; roomShortcuts?: boolean }) {
+export function Desk({ state, api, zh, roomShortcuts = false, roomKeys = DEFAULT_CQZ_ROOM_KEYS }: { state: CqzDeskState; api: CqzDeskApi; zh: boolean; roomShortcuts?: boolean; roomKeys?: Readonly<CqzRoomKeys> }) {
   const say: Say = (cn, en) => zh ? cn : en;
   const [result, setResult] = useState<{ bad: boolean; text: string } | null>(null);
   const busyRef = useRef(false);
@@ -66,11 +67,11 @@ export function Desk({ state, api, zh, roomShortcuts = false }: { state: CqzDesk
   };
   return <section className="cqzDesk" aria-label={say('CQZ V2 房间工作台', 'CQZ V2 rooms')}>
     {result && <p role={result.bad ? 'alert' : 'status'} className={result.bad ? 'cqzWarning' : ''}>{result.text}</p>}
-    {state.role === 'host' ? <HostDesk state={state} say={say} busy={busy} cmd={cmd} api={api} roomShortcuts={roomShortcuts} /> : <GuestDesk state={state.guest} navigation={state.navigation} say={say} busy={busy} cmd={cmd} />}
+    {state.role === 'host' ? <HostDesk state={state} say={say} busy={busy} cmd={cmd} api={api} roomShortcuts={roomShortcuts} roomKeys={roomKeys} /> : <GuestDesk state={state.guest} navigation={state.navigation} say={say} busy={busy} cmd={cmd} />}
   </section>;
 }
 
-function HostDesk({ state, say, cmd, busy, api, roomShortcuts }: { state: Host; say: Say; cmd: Command; busy: boolean; api: CqzDeskApi; roomShortcuts: boolean }) {
+function HostDesk({ state, say, cmd, busy, api, roomShortcuts, roomKeys }: { state: Host; say: Say; cmd: Command; busy: boolean; api: CqzDeskApi; roomShortcuts: boolean; roomKeys: Readonly<CqzRoomKeys> }) {
   const [view, setView] = useState<'rooms' | 'inbox'>('rooms');
   const [selectedRoom, setRoom] = useState('');
   const previousRoom = useRef('');
@@ -222,7 +223,7 @@ function HostDesk({ state, say, cmd, busy, api, roomShortcuts }: { state: Host; 
     </header>
     <div className="cqzCurrent" role="status">
       <b>{say('当前房间：', 'Current room: ')}{room?.name ?? say('未选择', 'None')}</b>
-      {roomShortcuts && <small>⌘1–9 {say('直达', 'jump')} · ⌥⌘← / → {say('切换', 'switch')}</small>}
+      {roomShortcuts && <small>{roomKeyLabel(roomKeys, 1)}–9 {say('直达', 'jump')} · {hotkeyLabel(roomKeys.previous, 'mac')} / {hotkeyLabel(roomKeys.next, 'mac')} {say('切换', 'switch')}</small>}
     </div>
     {state.network === 'unavailable' && <button type="button" disabled={busy} onClick={() => void cmd('retryNetwork')}>{say('重试网络', 'Retry LAN')}</button>}
     <div className="cqzTabs"><button type="button" aria-pressed={view === 'rooms'} onClick={returnFromInbox}>{say('房间概览', 'Rooms')}</button>
@@ -288,7 +289,7 @@ function HostDesk({ state, say, cmd, busy, api, roomShortcuts }: { state: Host; 
           return <div className="cqzRoom" key={r.id}>
             <input type="checkbox" aria-label={say(`批量选择 ${r.name}`, `Select ${r.name} for bulk actions`)} checked={bulk.includes(r.id)} onChange={() => toggleRoom(r.id)} />
             <button type="button" data-room-choice={r.id} aria-current={roomId === r.id ? 'page' : undefined} onClick={() => changeRoom(r.id)}>
-              <b>{r.pinned ? '★ ' : ''}{r.name}</b>{roomShortcuts && roomSlots.has(r.id) && <kbd>⌘{roomSlots.get(r.id)}</kbd>}
+              <b>{r.pinned ? '★ ' : ''}{r.name}</b>{roomShortcuts && roomSlots.has(r.id) && <kbd>{roomKeyLabel(roomKeys, roomSlots.get(r.id)!)}</kbd>}
               <small>{phaseLabel(say, r.phase)} · {state.members.filter((m) => m.roomId === r.id && m.phase === 'online').length} {say('在线', 'online')}</small>
               <small>{say('未读', 'Unread')} {items.filter((e) => e.kind === 'message' && e.unread).length} · {say('待办', 'Tasks')} {items.filter(pending).length + pendingPrompts.filter((p) => p.roomId === r.id).length}{(state.signalSummary?.[r.id] ?? 0) > 0 ? ' · ' + say('新标记 ', 'Signals ') + state.signalSummary?.[r.id] : ''}</small>
             </button>

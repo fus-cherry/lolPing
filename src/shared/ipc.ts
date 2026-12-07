@@ -1,4 +1,4 @@
-import type { RoomShortcut } from './cqz/roomKeys';
+import type { CqzRoomKeys, RoomShortcut } from './cqz/roomKeys';
 import type { CqzDeskApi } from './cqz/desk';
 import type { EmoteArt, EmoteFile, EmoteRef, ImportResult, SoundResult } from './emotes';
 import type { Lang } from './i18n';
@@ -137,6 +137,7 @@ export interface TextBoxText {
   composeBeforePicking?: boolean;
   draft?: string;
   allowRoomSwitch?: boolean;
+  roomKeys?: CqzRoomKeys;
   keyboardHint?: string;
   scope?: string;
 }

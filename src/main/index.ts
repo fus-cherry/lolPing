@@ -1,6 +1,6 @@
 import type { CqzReceivedSignal, CqzSignal, CqzSpot } from '../shared/cqz/signals';
 import { cqzLocalAction } from '../shared/cqz/localKeys';
-import { switchableRooms, type RoomShortcut } from '../shared/cqz/roomKeys';
+import { roomKeyLabel, switchableRooms, type RoomShortcut } from '../shared/cqz/roomKeys';
 import { CqzRuntime, type CqzQuickText } from './cqz/runtime';
 import {
   app, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, safeStorage, screen, shell, systemPreferences,
@@ -887,6 +887,7 @@ function start(): void {
       openTextWindow(screen.getCursorScreenPoint(), {
         placeholder: t.cqzChat, composeBeforePicking: true, draft: quickDrafts.get(compose.key) ?? '',
         allowRoomSwitch: appLocalInput && cqzDesk.role === 'host',
+        roomKeys: settings.cqzRoomKeys,
         keyboardHint: direct ? (zh ? '回车发送 · Esc 关闭' : 'Enter sends · Esc closes')
           : (zh ? 'Tab 选人 · ↑↓ 移动 · 空格勾选 · 回车返回输入框' : 'Tab picks recipients · ↑↓ moves · Space checks · Enter returns to message'),
         scope: compose.roomName + (direct ? ' → ' + direct.name : ''),
@@ -1449,6 +1450,7 @@ function start(): void {
 
   registerSettingsIpc({
     appLocalInput,
+    allowRoomKeyEditing: appLocalInput && cqzDesk?.role === 'host',
     store,
     library,
     getStatus: status,
@@ -1581,7 +1583,7 @@ function start(): void {
   if (appLocalInput) app.on('browser-window-created', (_event, win) => {
     win.webContents.on('before-input-event', (event, input) => {
       if (win !== settingsWindow()) return; // does not observe keyboard input to other apps
-      const action = cqzLocalAction(input, { text: settings.textHotkey, toggle: settings.toggleHotkey, panel: settings.panelKey }, {
+      const action = cqzLocalAction(input, { text: settings.textHotkey, toggle: settings.toggleHotkey, panel: settings.panelKey, roomKeys: settings.cqzRoomKeys }, {
         focused: win.isFocused(), capturing,
         canSwitchRoom: cqzDesk?.role === 'host' && featureOn(settings, 'rooms'),
         canChat: enabled && featureOn(settings, 'roomText') && cqzDesk?.quickComposeAvailable() === true,
@@ -1690,7 +1692,7 @@ function start(): void {
         const letters = [...(current?.name ?? '')];
         tray.setRoomIndicator(featureOn(settings, 'rooms') ? letters.slice(0, 14).join('') + (letters.length > 14 ? '…' : '') : '');
       }
-      const menuSignature = JSON.stringify([zh, count, enabled, featureOn(settings, 'roomText'), desk.focusMode, desk.lastRoomId, signalConfig,
+      const menuSignature = JSON.stringify([zh, count, enabled, featureOn(settings, 'roomText'), desk.focusMode, desk.lastRoomId, signalConfig, settings.cqzRoomKeys,
         recent.map((r) => [r.id, r.label]), rooms.map((r) => [r.id, r.name, r.phase]), liveRooms.map((r) => [r.id, r.epoch, r.name, unreadByRoom.get(r.id) ?? 0,
           onlineByRoom.get(r.id)?.map((m) => [m.id, m.session, m.name])])]);
       if (menuSignature === lastQuickMenu) return;
@@ -1700,7 +1702,7 @@ function start(): void {
         const mark = (member: typeof online[number]) => signalItems(zh,
           (signal) => cqzDesk.quickSignal(r.id, member, signal, r.epoch));
         const unread = unreadByRoom.get(r.id) ?? 0;
-        return { label: (desk.lastRoomId === r.id ? '✓ ' : '') + (appLocalInput && index < 9 ? '⌘' + (index + 1) + '  ' : '') + r.name + ' · ' + online.length +
+        return { label: (desk.lastRoomId === r.id ? '✓ ' : '') + (appLocalInput && index < 9 ? roomKeyLabel(settings.cqzRoomKeys, index + 1) + '  ' : '') + r.name + ' · ' + online.length +
           (unread ? (zh ? ' 在线 · 未读 ' : ' online · Unread ') + unread : zh ? ' 在线' : ' online'),
           submenu: [
             { label: zh ? '设为当前房间（不打开窗口）' : 'Make active without opening', click: () => void cqzDesk.command('focusRoom', { roomId: r.id }).then((result) => { if (result.ok) cqzDesk.navigate('rooms', r.id); }) },

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MOD } from '../../src/shared/keys';
 import type { TextBoxText } from '../../src/shared/ipc';
 
 const labels: TextBoxText = { placeholder: 'Write a message', hint: '', unknown: 'Unknown command', votesOff: 'Votes are off' };
@@ -115,4 +116,16 @@ it('passes the exact unsent draft to a local room change and ignores repeated or
   expect(switchRoom).toHaveBeenCalledExactlyOnceWith({ kind: 'slot', index: 1 }, '最后一字不丢');
   expect(submit).not.toHaveBeenCalled();
   expect(document.querySelector('#scope')?.textContent).toBe('前台 → 小王');
+});
+
+it('uses custom room bindings in the focused popup instead of the old defaults', async () => {
+  const roomKeys = { slotMods: MOD.ctrl | MOD.alt, previous: { mods: MOD.ctrl | MOD.alt, vk: 0x21 },
+    next: { mods: MOD.ctrl | MOD.alt, vk: 0x22 } };
+  const { input, switchRoom, submit } = await open({ ...labels, allowRoomSwitch: true, roomKeys, draft: '原房草稿' });
+  press(input, '2', false, { code: 'Digit2', metaKey: true });
+  expect(switchRoom).not.toHaveBeenCalled();
+  press(input, '2', false, { code: 'Digit2', ctrlKey: true, altKey: true });
+  press(input, 'PageUp', false, { code: 'PageUp', ctrlKey: true, altKey: true });
+  expect(switchRoom.mock.calls).toEqual([[{ kind: 'slot', index: 1 }, '原房草稿'], [{ kind: 'step', delta: -1 }, '原房草稿']]);
+  expect(submit).not.toHaveBeenCalled();
 });

@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import { featureOn } from '../../../shared/features';
 import { resolveLang, type Strings } from '../../../shared/i18n';
 import type { CqzAction, CqzState } from '../../../shared/lanRecipients';
+import { DEFAULT_CQZ_ROOM_KEYS, type CqzRoomKeys } from '../../../shared/cqz/roomKeys';
 import { hotkeyParts, vkLabel } from '../../../shared/keys';
 import type { RoomMember, RoomState } from '../../../shared/room';
 import { TAG_COLORS, readableTagRgb, tagColorCss, tagHex, tagRgbFromHex } from '../../../shared/roomColors';
@@ -18,7 +19,7 @@ import { api } from '../api';
 import { useText } from '../text';
 import type { Update } from '../useAppState';
 import { useRoomState } from '../useRoomState';
-import { KeyCapture } from './KeyCapture';
+import { KeyCapture, type Captured } from './KeyCapture';
 import { SettingRow, SliderRow, SwitchRow } from './rows';
 
 const { max: LIMIT_MAX } = LIMITS.incomingPingLimit;
@@ -251,6 +252,36 @@ function CqzCard({ state }: { state: CqzState }) {
 const textStyleLabel = (t: Strings, style: RoomTextStyle): string =>
   style === 'danmaku' ? t.roomTextStyleDanmaku : t.roomTextStyleSpot;
 
+function RoomKeySettings({ keys, update }: { keys: CqzRoomKeys; update: Update }) {
+  const t = useText();
+  const zh = t.lang.startsWith('zh');
+  const [error, setError] = useState<string | null>(null);
+  const apply = async (next: CqzRoomKeys) => {
+    setError(null);
+    try {
+      const r = await update({ cqzRoomKeys: next });
+      if (!r.ok) setError(zh ? '这个组合不能用：与系统、聊天、开关或其他切房键冲突。' : 'This combination is reserved or conflicts with chat, toggle, or a room key.');
+    } catch { setError(zh ? '快捷键未保存，请重试。' : 'Shortcuts were not saved. Try again.'); }
+  };
+  const slot = (c: Captured) => {
+    if (c.vk !== 0x31) { setError(zh ? '请同时按住修饰键和数字 1。' : 'Press the modifiers together with the number 1.'); return; }
+    void apply({ ...keys, slotMods: c.mods });
+  };
+  return <details className="cqzRoomKeySettings">
+    <summary>{zh ? '切房快捷键' : 'Room shortcuts'}</summary>
+    <SettingRow icon={<Keyboard24Regular />} title={zh ? '直选房间 1–9' : 'Jump to rooms 1–9'}
+      description={zh ? '录入修饰键 + 数字 1，整组 1–9 一起更新。' : 'Record the modifiers with 1 to update all nine slots.'}>
+      <KeyCapture parts={hotkeyParts({ mods: keys.slotMods, vk: 0x31 }, 'mac')} requireModifier onCapture={slot} />
+    </SettingRow>
+    {(['previous', 'next'] as const).map((field) => <SettingRow key={field} icon={<Keyboard24Regular />}
+      title={field === 'previous' ? (zh ? '上一房间' : 'Previous room') : (zh ? '下一房间' : 'Next room')}>
+      <KeyCapture parts={hotkeyParts(keys[field], 'mac')} requireModifier onCapture={(c) => void apply({ ...keys, [field]: c })} />
+    </SettingRow>)}
+    <Button appearance="subtle" onClick={() => void apply(DEFAULT_CQZ_ROOM_KEYS)}>{zh ? '恢复切房默认键' : 'Reset room shortcuts'}</Button>
+    {error && <p role="alert" className="rowError">{error}</p>}
+  </details>;
+}
+
 export function RoomSection({ settings: s, update, lengthUnit, roomShortcuts }: { settings: Settings; update: Update; lengthUnit: string; roomShortcuts?: boolean }) {
   const t = useText();
   const room = useRoomState();
@@ -293,8 +324,9 @@ export function RoomSection({ settings: s, update, lengthUnit, roomShortcuts }: 
           </label>
         </div>
       </SettingRow>
-      {desk && api.cqzDesk ? <Desk state={desk} api={api.cqzDesk} roomShortcuts={roomShortcuts} zh={resolveLang(s.language, navigator.language).startsWith('zh')} /> :
+      {desk && api.cqzDesk ? <Desk state={desk} api={api.cqzDesk} roomShortcuts={roomShortcuts} roomKeys={s.cqzRoomKeys} zh={resolveLang(s.language, navigator.language).startsWith('zh')} /> :
         cqz && (cqz.role !== null || room.phase === 'idle') ? <CqzCard state={cqz} /> : null}
+      {desk?.role === 'host' && roomShortcuts && <RoomKeySettings keys={s.cqzRoomKeys} update={update} />}
       {desk && api.platform === 'mac' && <SwitchRow icon={<Desktop24Regular />}
         title={t.lang.startsWith('zh') ? '兼容旧版跨应用快捷键' : 'Use legacy cross-app shortcuts'}
         description={t.lang.startsWith('zh')

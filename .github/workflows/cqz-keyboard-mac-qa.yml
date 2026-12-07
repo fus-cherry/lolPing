@@ -29,7 +29,7 @@ jobs:
           npm run test:helper
       - name: Source build
         run: npm run build
-      - name: macOS offscreen room and keyboard regression
+      - name: macOS offscreen room and configurable-keyboard regression
         run: node tools/cqz-electron-qa/run.mjs
       - name: macOS quick-room data-path benchmark
         if: ${{ !cancelled() }}

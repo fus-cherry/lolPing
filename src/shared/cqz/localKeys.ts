@@ -1,5 +1,5 @@
-import { codeToVk, eventMods, MOD, type Hotkey } from '../keys';
-import { roomShortcut, type RoomShortcut } from './roomKeys';
+import { codeToVk, eventMods, type Hotkey } from '../keys';
+import { cqzSystemReserved, DEFAULT_CQZ_ROOM_KEYS, roomKeyUsed, roomShortcut, type CqzRoomKeys, type RoomShortcut } from './roomKeys';
 
 export type CqzLocalInput = {
   type: string;
@@ -13,24 +13,19 @@ export type CqzLocalInput = {
   meta: boolean;
 };
 
-type Bindings = { text: Hotkey; toggle: Hotkey; panel: number };
-// Reserve macOS navigation and text editing, plus CQZ’s own Command-K room search.
-const commandReserved = new Set([0x09, 0x20, 0x1b, 0xc0, ...'QWHMKXCVAZF'.split('').map((letter) => letter.charCodeAt(0))]);
-export function cqzLocalReserved(binding: Hotkey): boolean {
-  return (binding.mods & MOD.win) !== 0 && (commandReserved.has(binding.vk) ||
-    (binding.mods === MOD.win && binding.vk >= 0x31 && binding.vk <= 0x39) ||
-    (binding.mods === (MOD.win | MOD.alt) && (binding.vk === 0x25 || binding.vk === 0x27)) ||
-    ((binding.mods & MOD.shift) !== 0 && binding.vk >= 0x33 && binding.vk <= 0x35));
+type Bindings = { text: Hotkey; toggle: Hotkey; panel: number; roomKeys?: Readonly<CqzRoomKeys> };
+export function cqzLocalReserved(binding: Hotkey, roomKeys?: Readonly<CqzRoomKeys>): boolean {
+  return cqzSystemReserved(binding) || (roomKeys !== undefined && roomKeyUsed(binding, roomKeys));
 }
 const appOwned = (binding: Hotkey, key: number, mods: number) =>
-  binding.vk === key && binding.mods === mods && !cqzLocalReserved(binding);
+  binding.vk === key && binding.mods === mods && !cqzSystemReserved(binding);
 
 export function cqzLocalAction(input: CqzLocalInput, bindings: Bindings,
   context: { focused: boolean; capturing: boolean; canChat: boolean; canSwitchRoom?: boolean }): 'chat' | 'toggle' | 'rooms' | RoomShortcut | null {
   if (!context.focused || context.capturing || input.type !== 'keyDown' || input.isComposing ||
     input.isAutoRepeat || input.key === 'Process' || input.key === 'Dead') return null;
   if (context.canSwitchRoom) {
-    const room = roomShortcut(input);
+    const room = roomShortcut(input, bindings.roomKeys ?? DEFAULT_CQZ_ROOM_KEYS);
     if (room) return room;
   }
   const key = codeToVk(input.code);

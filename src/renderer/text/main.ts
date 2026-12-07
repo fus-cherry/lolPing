@@ -147,12 +147,14 @@ recipients.addEventListener('keydown', (event) => {
 });
 // Room changes are pulled through this focused window and include its latest text, so
 // an out-of-order draft event cannot attach unsaved text to the next room.
-document.addEventListener('keydown', (event) => {
+const switchRoomFromKey = (event: KeyboardEvent): void => {
   if (!words?.allowRoomSwitch || event.defaultPrevented || composingKey(event)) return;
   const room = roomShortcut({ code: event.code, meta: event.metaKey, alt: event.altKey,
-    shift: event.shiftKey, control: event.ctrlKey });
+    shift: event.shiftKey, control: event.ctrlKey }, words.roomKeys);
   if (!room) return;
   event.preventDefault();
   if (!event.repeat && !sending) window.textApi.switchRoom(room, input.value);
-});
+};
+input.addEventListener('keydown', switchRoomFromKey, { capture: true });
+recipients.addEventListener('keydown', switchRoomFromKey, { capture: true });
 requestAnimationFrame(() => { if (recipients.hidden) input.focus(); });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cqzLocalAction, type CqzLocalInput } from '../../src/shared/cqz/localKeys';
-import { chooseRoomShortcut, parseRoomShortcut, switchableRooms } from '../../src/shared/cqz/roomKeys';
+import { chooseRoomShortcut, parseRoomShortcut, readRoomKeys, roomKeyLabel, switchableRooms } from '../../src/shared/cqz/roomKeys';
 import type { DeskRoom } from '../../src/shared/cqz/desk';
 import { MOD } from '../../src/shared/keys';
 
@@ -55,4 +55,15 @@ it('uses pinned and manual order, skips closed rooms and *never* treats an empty
   expect(chooseRoomShortcut(rooms, 'A', { kind: 'slot', index: 9 })).toBeNull();
   expect(chooseRoomShortcut(rooms, 'B', { kind: 'step', delta: -1 })?.id).toBe('E');
   expect(chooseRoomShortcut(rooms, 'E', { kind: 'step', delta: 1 })?.id).toBe('B');
+});
+
+it('matches custom local chords in the main window and updates displayed slot labels', () => {
+  const keys = readRoomKeys({ slotMods: MOD.ctrl | MOD.alt, previous: { mods: MOD.ctrl | MOD.alt, vk: 0x21 },
+    next: { mods: MOD.ctrl | MOD.alt, vk: 0x22 } })!;
+  expect(roomKeyLabel(keys, 4)).toBe('⌃⌥4');
+  const host = { ...context, canSwitchRoom: true };
+  const custom = { ...bindings, roomKeys: keys };
+  expect(cqzLocalAction({ ...input, code: 'Digit4', key: '4', control: true }, custom, host)).toEqual({ kind: 'slot', index: 3 });
+  expect(cqzLocalAction({ ...input, code: 'PageDown', key: 'PageDown', control: true }, custom, host)).toEqual({ kind: 'step', delta: 1 });
+  expect(cqzLocalAction({ ...input, code: 'Digit4', key: '4', meta: true, alt: false }, custom, host)).toBeNull();
 });

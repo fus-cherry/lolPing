@@ -1,3 +1,4 @@
+import { DEFAULT_CQZ_ROOM_KEYS, readRoomKeys, type CqzRoomKeys } from './cqz/roomKeys';
 import type { CqzRole } from './lanRecipients';
 import { DEFAULT_CLICK_EMOTE, DEFAULT_EMOTE_WHEEL } from './emoteCatalog';
 import {
@@ -75,6 +76,7 @@ export interface Settings {
   cqzRole: CqzRole | null;
   /** CQZ2 on macOS only. Out-of-focus interception is explicit opt-in. */
   cqzLegacyMacInput: boolean;
+  cqzRoomKeys: CqzRoomKeys;
   rejoinRoom: boolean;
   /** Canonical code of the room to rejoin on launch. */
   lastRoomCode: string | null;
@@ -143,6 +145,7 @@ export const DEFAULT_SETTINGS: Settings = {
   allowInternet: true,
   cqzRole: null,
   cqzLegacyMacInput: false,
+  cqzRoomKeys: DEFAULT_CQZ_ROOM_KEYS,
   rejoinRoom: true,
   lastRoomCode: null,
   roomMuted: false,
@@ -418,6 +421,7 @@ export function normalizeSettings(raw: unknown, platform: Platform = 'win', iden
     allowInternet: bool(r.allowInternet, 'allowInternet'),
     cqzRole: r.cqzRole === 'host' || r.cqzRole === 'guest' ? r.cqzRole : null,
     cqzLegacyMacInput: r.cqzLegacyMacInput === true,
+    cqzRoomKeys: readRoomKeys(r.cqzRoomKeys) ?? { ...DEFAULT_CQZ_ROOM_KEYS },
     rejoinRoom: bool(r.rejoinRoom, 'rejoinRoom'),
     lastRoomCode: roomCode(r.lastRoomCode),
     roomMuted: bool(r.roomMuted, 'roomMuted'),
