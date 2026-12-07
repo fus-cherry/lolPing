@@ -1,0 +1,133 @@
+name: CQZ macOS notarized test builds
+on:
+  push:
+    branches: [cqz/lan-host-guest]
+    paths: [.github/workflows/cqz-mac-test.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cqz-mac-notarized-test
+  cancel-in-progress: false
+
+jobs:
+  mac:
+    if: github.repository == 'fus-cherry/lolPing' && github.ref == 'refs/heads/cqz/lan-host-guest'
+    runs-on: macos-15
+    environment: macos-signing
+    timeout-minutes: 18
+    steps:
+      - name: Check notarization configuration
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for key in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [[ -z "${!key}" ]]; then echo "::error::Missing signing configuration: $key"; exit 1; fi
+          done
+          [[ "$APPLE_TEAM_ID" == 5F6294RLX4 ]] || { echo "::error::Unexpected Apple Developer team"; exit 1; }
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Test and build
+        run: |
+          npm ci
+          npm run typecheck
+          npm run test:helper
+          npm test
+          npm run build
+
+      - name: Build and verify both Developer ID packages
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          for role in host guest; do node tools/cqz-mac-package.mjs "$role"; done
+          mkdir -p release/cqz-downloads
+          ver=$(node -p "require('./package.json').version")
+          signer='anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "5F6294RLX4"'
+          for label in Host Guest; do
+            name="CQZ-$label-$ver-arm64.dmg"
+            path="release/$name"
+            codesign --verify --strict -R="$signer" "$path"
+            role=$(printf '%s' "$label" | tr '[:upper:]' '[:lower:]')
+            mount=$(mktemp -d "$RUNNER_TEMP/cqz-$role.XXXXXX")
+            hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$path"
+            trap 'hdiutil detach "$mount" || true; rmdir "$mount" || true' EXIT
+            app="$mount/CQZ $label.app"
+            codesign --verify --deep --strict -R="$signer" "$app"
+            test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" = "com.fuscherry.cqz.$role"
+            /usr/libexec/PlistBuddy -c 'Print NSLocalNetworkUsageDescription' "$app/Contents/Info.plist"
+            for helper in hook-helper context-helper; do
+              codesign --verify --strict -R="$signer" "$app/Contents/Resources/$helper"
+              test "$(lipo -archs "$app/Contents/Resources/$helper")" = arm64
+            done
+            node - "$app/Contents/Resources/app.asar" "$role" <<'NODE'
+          const [archive, role] = process.argv.slice(2);
+          const manifest = JSON.parse(require('@electron/asar').extractFile(archive, 'package.json').toString());
+          require('node:assert/strict').equal(manifest.cqzBuildRole, role);
+          NODE
+            hdiutil detach "$mount"
+            rmdir "$mount"
+            trap - EXIT
+            mv "$path" "release/cqz-downloads/$name"
+          done
+
+      - name: Notarize both packages and staple tickets
+        timeout-minutes: 10
+        shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          notarize() {
+            local dmg="$1" result id status
+            result=$(xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_SPECIFIC_PASSWORD" --wait --timeout 8m --output-format json)
+            id=$(jq -er .id <<< "$result")
+            status=$(jq -er .status <<< "$result")
+            echo "$(basename "$dmg"): $status ($id)"
+            if [[ "$status" != Accepted ]]; then
+              xcrun notarytool log "$id" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+                --password "$APPLE_APP_SPECIFIC_PASSWORD"
+              return 1
+            fi
+            xcrun stapler staple "$dmg"
+            xcrun stapler validate "$dmg"
+            codesign --verify --strict "$dmg"
+            hdiutil verify "$dmg"
+            spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+          }
+          notarize release/cqz-downloads/CQZ-Host-*-arm64.dmg & a=$!
+          notarize release/cqz-downloads/CQZ-Guest-*-arm64.dmg & b=$!
+          rc=0
+          wait "$a" || rc=1
+          wait "$b" || rc=1
+          test "$rc" -eq 0
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CQZ-Host-macOS-arm64-notarized
+          path: release/cqz-downloads/CQZ-Host-*-arm64.dmg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CQZ-Guest-macOS-arm64-notarized
+          path: release/cqz-downloads/CQZ-Guest-*-arm64.dmg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
