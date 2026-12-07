@@ -1,0 +1,154 @@
+import { app, BrowserWindow, ipcMain } from 'electron';
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { mkdirSync, mkdtempSync } from 'node:fs';
+import { networkInterfaces, tmpdir } from 'node:os';
+import { CqzDesk } from '../../src/main/cqz/desk';
+import { CqzGuest, CqzHost } from '../../src/main/cqz/service';
+import { createIdentity, isLanIPv4, openPeer, parseInvite } from '../../src/main/cqz/tls';
+
+const temporary = process.env.CQZ_OFFSCREEN_PROFILE ?? mkdtempSync(join(tmpdir(), 'cqz-offscreen-session-'));
+mkdirSync(temporary, { recursive: true });
+app.setName('CQZ Internal Offscreen QA');
+app.setPath('userData', temporary);
+app.setPath('sessionData', temporary);
+const desk = new CqzDesk(), host = new CqzHost(desk, () => 'QA 主端', true);
+const a = new CqzGuest(() => '前台 A', true), b = new CqzGuest(() => '前台 B', true), c = new CqzGuest(() => '仓库 C', true);
+let H: BrowserWindow | undefined, A: BrowserWindow | undefined;
+const hv = () => ({ role:'host',network:'online',...desk.snapshot(),sends:host.snapshotDispatches(),prompts:host.prompts.values() });
+const av = () => ({ role:'guest',guest:a.snapshot() });
+const push = (w: BrowserWindow | undefined, state: unknown) => { if(w && !w.isDestroyed()) w.webContents.send('cqz-qa-state',state); };
+const state = (w: BrowserWindow) => w.webContents.executeJavaScript('document.querySelector("#root")?.innerText || ""');
+const ts = new Map<string, NonNullable<ReturnType<typeof desk.audience>>>();
+const ok = (v: unknown) => ({ ok: Boolean(v) });
+host.on('state',()=>push(H,hv()));
+a.on('state',()=>push(A,av()));
+ipcMain.handle('cqz-qa-state',e=>e.sender===H?.webContents?hv():e.sender===A?.webContents?av():null);
+ipcMain.handle('cqz-qa-action',(e,type,args={})=>{
+  if(e.sender===A?.webContents) {
+    if(type==='join') return ok(a.join(args.invite));
+    if(type==='send') return ok(a.send(args.text));
+    return ok(false);
+  }
+  if(e.sender!==H?.webContents) return ok(false);
+  switch(type) {
+    case 'focusRoom': return ok(true);
+    case 'create': { const r=desk.create(args.name); return r.ok?{ok:true,roomId:r.value.id}:r; }
+    case 'decide': return ok(host.decide(args.roomId,args.roomEpoch,args.eventId,args.approve));
+    case 'reply': return ok(host.reply(args.eventId,args.text));
+    case 'begin': { const audience=desk.audience(args.roomId); if(!audience?.options.length)return ok(false); const id='t'+ts.size;ts.set(id,audience);return {ok:true,draft:{id,audience}}; }
+    case 'forgetDraft':ts.delete(args.draftId);return ok(true);
+    case 'dispatch': {const v=ts.get(args.draftId);return ok(v&&v.roomId===args.roomId&&host.dispatch(v,args.selection,args.text));}
+    default: return ok(false);
+  }
+});
+const wait = async (fn: () => unknown | Promise<unknown>, name: string) => {
+  const until=Date.now()+6500;
+  while(!(await fn())) { if(Date.now()>until) throw Error(name); await new Promise<void>(r=>setTimeout(r,40)); }
+};
+const click = (w: BrowserWindow, str: string, prefix = false) => w.webContents.executeJavaScript(`(() => {
+  const t=${JSON.stringify(str)}, prefix=${prefix};
+  const b=[...document.querySelectorAll("button")].find(e=>prefix?(e.textContent||"").startsWith(t):e.textContent?.trim()===t);
+  if(!b||b.disabled)throw Error("Control absent or disabled "+t);
+  b.click();
+})()`);
+const type = (w: BrowserWindow, selector: string, value: string) => w.webContents.executeJavaScript(`(() => {
+  const e=document.querySelector(${JSON.stringify(selector)});
+  if(!e)throw Error("Field missing: "+${JSON.stringify(selector)});
+  const p=e instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(p,"value").set.call(e,${JSON.stringify(value)});
+  e.dispatchEvent(new Event("input",{bubbles:true}));
+})()`);
+const textAppears = async (w: BrowserWindow, str: string) => (await state(w)).includes(str);
+async function check() {
+  await app.whenReady(); app.dock?.hide();
+  // CI may have only loopback. A workstation test prefers its actual private interface.
+  const ip=Object.values(networkInterfaces()).flatMap(r=>r??[]).find(r=>!r.internal&&isLanIPv4(r.address))?.address ?? '127.0.0.1';
+  const identity=await createIdentity();
+  await host.listen(ip,identity);
+  const options={show:false,width:1000,height:680,webPreferences:{offscreen:true,preload:join(__dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}};
+  H=new BrowserWindow(options); A=new BrowserWindow(options);
+  await Promise.all([H.loadFile(join(__dirname,'index.html')),A.loadFile(join(__dirname,'index.html'))]);
+  await wait(async()=>await textAppears(H!,'新建房间')&&await textAppears(A!,'加入房间'),'role entry points');
+  assert.ok(!await textAppears(A,'新建房间'));
+  assert.ok(!await textAppears(A,'收件台'));
+  for(const name of ['前台','仓库']) {
+    await click(H,'＋ 新建房间');
+    await type(H,'input[aria-label=房间名称]',name);
+    await click(H,'保存');
+    await wait(()=>desk.snapshot().rooms.some(r=>r.name===name),'new room '+name);
+  }
+  const [front,back]=desk.snapshot().rooms;
+  const code=host.invite(front.id)!, warehouse=host.invite(back.id)!;
+  assert.ok(code&&warehouse&&code!==warehouse);
+  const probe = openPeer(parseInvite(code, true)!);
+  probe.once('secureConnect', () => { console.log('Diagnostic: pinned TLS connected'); probe.destroy(); });
+  probe.once('error', (err: NodeJS.ErrnoException) => { console.log('Diagnostic: pinned TLS', err.code ?? err.name); probe.destroy(); });
+  await type(A,'input[aria-label=房间邀请]',code);
+  await click(A,'加入房间');
+  assert.ok(b.join(code)); assert.ok(c.join(warehouse));
+  try { await wait(()=>desk.snapshot().inbox.filter(e=>e.kind==='join').length===3,'three pending requests'); }
+  catch(e) { console.log('Guest states during failure:', [a,b,c].map(g=>({phase:g.snapshot().phase,error:g.snapshot().error})));
+    console.log('Host pending:',desk.snapshot().inbox.map(e=>e.kind==='join'?e.request.phase:e.kind));
+    throw e; }
+  for(const row of desk.snapshot().inbox) if(row.kind==='join'&&row.roomId===front.id) assert.ok(host.decide(row.roomId,row.request.roomEpoch,row.id,true));
+  await wait(()=>a.snapshot().phase==='online'&&b.snapshot().phase==='online','front peers approved');
+  await H.webContents.executeJavaScript("[...document.querySelectorAll('.cqzRoom button')].find(b=>b.querySelector('b')?.textContent==='前台').click()");
+  await wait(()=>textAppears(H!,'草稿 · 前台'),'front draft textarea');
+  await type(H,'.cqzComposer textarea','前台未发送的内容');
+  await H.webContents.executeJavaScript("document.querySelector('.cqzComposer textarea').setSelectionRange(2,4)");
+  await click(H,'收件台',true);
+  await wait(()=>textAppears(H!,'仓库 · 仓库 C'),'warehouse pending in inbox');
+  await click(H,'批准');
+  await wait(()=>c.snapshot().phase==='online','warehouse approval');
+  assert.ok(c.send('仓库已经到货'));
+  await wait(()=>desk.snapshot().inbox.some(m=>m.kind==='message'&&m.text==='仓库已经到货'),'warehouse receive');
+  const row=desk.snapshot().inbox.find(m=>m.kind==='message'&&m.text==='仓库已经到货')!;
+  desk.setTask(row.id,true);
+  await wait(()=>textAppears(H!,'仓库已经到货'),'warehouse item in inbox');
+  await click(H,'回复');
+  assert.ok(await textAppears(H,'仓库 → 仓库 C'));
+  await type(H,'textarea[aria-label=快速回复]','仓库收到');
+  await click(H,'发送回复');
+  await wait(()=>c.snapshot().history.some(r=>r.direction==='in'&&r.text==='仓库收到'),'reply to warehouse only');
+  assert.ok(!a.snapshot().history.some(x=>x.text==='仓库收到'));
+  assert.ok(!b.snapshot().history.some(x=>x.text==='仓库收到'));
+  await click(H,'房间概览');
+  await wait(()=>textAppears(H!,'草稿 · 前台'),'front view restored');
+  assert.equal(await H.webContents.executeJavaScript("document.querySelector('.cqzComposer textarea')?.value"),'前台未发送的内容');
+  await wait(async()=> (await H!.webContents.executeJavaScript("document.querySelector('.cqzComposer textarea')?.selectionStart"))===2,'restored draft selection');
+  assert.equal(await H.webContents.executeJavaScript("document.querySelector('.cqzComposer textarea')?.selectionEnd"),4);
+  await click(H,'选择收件人'); await click(H,'全选当前名单'); await click(H,'发送');
+  await wait(()=>[a,b].every(g=>g.snapshot().history.some(x=>x.text==='前台未发送的内容')),'group receipt on A and B');
+  assert.ok(!c.snapshot().history.some(x=>x.text==='前台未发送的内容'));
+  const wrong=await createIdentity();
+  const invite=parseInvite(warehouse, true)!;
+  await new Promise<void>((resolve,reject)=>{
+    const socket=openPeer({...invite,cert:wrong.trust});
+    socket.setTimeout(3000,()=>{socket.destroy();reject(Error('wrong certificate timeout'));});
+    socket.once('secureConnect',()=>{socket.destroy();reject(Error('unexpected trust anchor accepted'));});
+    socket.once('error',()=>resolve());
+  });
+  assert.ok(host.phase(front.id,'closed')); assert.equal(c.snapshot().phase,'online');
+  await wait(()=>a.snapshot().phase==='rejected'&&b.snapshot().phase==='rejected','front close disconnects only A and B');
+  const previous=desk.audience(back.id)!;
+  await host.close();
+  await wait(()=>c.snapshot().phase==='disconnected','detect listener interruption');
+  await host.listen(ip,identity,invite.port);
+  assert.ok(c.reconnect());
+  await wait(()=>c.snapshot().phase==='online','warehouse reconnect');
+  assert.equal(c.snapshot().roomName,'仓库');
+  assert.equal(host.dispatch(previous,[],'不得发送的旧草稿'),null);
+  assert.ok(c.send('已经重连'));
+  await wait(()=>c.snapshot().history.some(m=>m.text==='已经重连'&&m.state==='delivered'),'message after reconnect');
+  console.log('PASS Mac arm64 offscreen Electron: role entry, two room codes, local TCP/TLS 1+3, approval/reply and draft preservation, explicit group isolation, independent close, wrong CA rejected and resumed only the original room.');
+}
+const watchdog=setTimeout(()=>void finish(2),42000);
+void check().then(()=>finish(0),(e)=>{console.error(e);return finish(1)});
+let finishing=false;
+async function finish(code:number){
+  if(finishing)return; finishing=true;clearTimeout(watchdog);
+  for(const g of [a,b,c])g.leave();
+  try{await host.close()}catch{}
+  H?.destroy(); A?.destroy(); app.exit(code);
+}

@@ -14,3 +14,5 @@ Use `CQZ_V2_ROLE=host npm run dev` or `CQZ_V2_ROLE=guest npm run dev` to select 
 Run `npm run typecheck`, `npm test`, and `npm run build`. The focused suite is `npx vitest run tests/main/cqz tests/renderer/cqzDesk.test.ts`. It covers four-node room isolation over TLS, targeted sends and receipt, room lifecycle, signal isolation, wrong-certificate rejection, reconnection, parallel votes, UI role distinction and a withdrawn approval that must not act on the next row.
 
 On physical Macs, also verify permission refused/restored (launch from Finder), Bonjour and the IP fallback, reconnect after network changes, shortcut/IME focus, cold starts, non-current-room OS notification and no-WAN operation. Compile success alone does not satisfy these gates.
+
+For the native Electron offscreen UI/TLS gate on macOS, run `node tools/cqz-electron-qa/run.mjs` before creating installers. It uses private temporary profiles and leaves the desktop windows hidden; it is separate from Finder and physical multi-device acceptance.
