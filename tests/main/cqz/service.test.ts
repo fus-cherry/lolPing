@@ -105,3 +105,75 @@ it('admits multiple guests on one room invite while routing another room in para
     await host.close();
   }
 }, 20_000);
+
+it('never widens a captured group, and resumes the original room at a newly discovered endpoint', async () => {
+  const desk = new CqzDesk();
+  const host = new CqzHost(desk, () => '佳人主端', true);
+  const front = desk.create('前台'), back = desk.create('仓库');
+  if (!front.ok || !back.ok) throw new Error('rooms unavailable');
+  const fid = front.value.id, bid = back.value.id;
+  let discoveredPort: number | undefined;
+  const discoveredFrom: number[] = [];
+  const a = new CqzGuest(() => 'A', true), b = new CqzGuest(() => 'B', true), d = new CqzGuest(() => 'D', true);
+  const c = new CqzGuest(() => 'C', true, async (old) => {
+    discoveredFrom.push(old.port);
+    return discoveredPort ? { ...old, port: discoveredPort } : null;
+  });
+  const approve = async (guests: CqzGuest[]) => {
+    await until(() => guests.every((g) => g.snapshot().phase === 'waiting'));
+    for (const row of desk.snapshot().inbox)
+      if (row.kind === 'join' && row.request.phase === 'pending')
+        expect(host.decide(row.roomId, row.request.roomEpoch, row.id, true)).toBe(true);
+    await until(() => guests.every((g) => g.snapshot().phase === 'online'));
+  };
+  const got = (g: CqzGuest, text: string) => g.snapshot().history.some((m) => m.direction === 'in' && m.text === text);
+  const delivered = async (record: ReturnType<CqzHost['dispatch']>) => {
+    if (!record) throw new Error('dispatch not accepted');
+    await until(() => Object.values(host.dispatches.get(record.id)!.recipients).every((r) => r === 'delivered'));
+  };
+  try {
+    const id = await createIdentity();
+    await host.listen('127.0.0.1', id);
+    const frontCode = host.invite(fid)!, backCode = host.invite(bid)!;
+    expect([a.join(frontCode), b.join(frontCode), c.join(backCode)]).toEqual([true, true, true]);
+    await approve([a, b, c]);
+    const oldGroup = desk.audience(fid)!;
+    expect(host.dispatch(oldGroup, [], '没有授权全发')).toBeNull();
+    expect(d.join(frontCode)).toBe(true);
+    await approve([d]);
+    await delivered(host.dispatch(oldGroup, 'all', '旧名单'));
+    expect([a, b, c, d].map((g) => got(g, '旧名单'))).toEqual([true, true, false, false]);
+
+    const current = desk.audience(fid)!;
+    const names = desk.snapshot().members.filter((m) => m.roomId === fid && m.name !== 'B').map((m) => m.id);
+    expect(names).toHaveLength(2);
+    await delivered(host.dispatch(current, names, '只发给 A 和 D'));
+    expect([a, b, c, d].map((g) => got(g, '只发给 A 和 D'))).toEqual([true, false, false, true]);
+    await delivered(host.dispatch(desk.audience(bid)!, [], '一位在线者直接送达'));
+    expect([a, b, c, d].map((g) => got(g, '一位在线者直接送达'))).toEqual([false, false, true, false]);
+
+    const before = parseInvite(backCode, true)!;
+    const stale = desk.audience(bid)!;
+    await host.close();
+    await until(() => c.snapshot().phase === 'disconnected');
+    await host.listen('127.0.0.1', id);
+    discoveredPort = parseInvite(host.invite(bid)!, true)!.port;
+    if (discoveredPort === before.port) {
+      await host.close();
+      await host.listen('127.0.0.1', id, before.port === 65535 ? 65534 : before.port + 1);
+      discoveredPort = parseInvite(host.invite(bid)!, true)!.port;
+    }
+    expect(discoveredPort).not.toBe(before.port);
+    expect(c.reconnect()).toBe(true);
+    await until(() => c.snapshot().phase === 'online');
+    expect(discoveredFrom).toEqual([before.port]);
+    expect(c.snapshot().roomName).toBe('仓库');
+    expect(host.dispatch(stale, [], '拒绝旧会话')).toBeNull();
+    await delivered(host.dispatch(desk.audience(bid)!, [], '新地址实际送达'));
+    expect([a, b, c, d].map((g) => got(g, '新地址实际送达'))).toEqual([false, false, true, false]);
+  } finally {
+    // A real Bonjour discovery was deliberately not claimed: the callback injects only the simulated replacement endpoint.
+    for (const guest of [a, b, c, d]) guest.leave();
+    await host.close();
+  }
+}, 20_000);

@@ -20,6 +20,7 @@ export interface PingFxOptions {
   thinking?: boolean;
   /** Only the tag (and label): no ground, rings or art. */
   tagOnly?: boolean;
+  artwork?: string;
 }
 
 function img(name: string, cls = ''): HTMLImageElement {
@@ -51,7 +52,14 @@ export function spawnPing(layer: HTMLElement, def: PingDef, x: number, y: number
   if (!opts.tagOnly) {
     root.append(div('ground'), div('ring'), div('ring r2'), div('ring r3'));
     const art = div('art');
-    if (def.art.length === 2) {
+    if (opts.artwork) {
+      const pop = div('pop');
+      const icon = document.createElement('img');
+      icon.alt = '';
+      icon.src = opts.artwork;
+      pop.append(icon);
+      art.append(pop);
+    } else if (def.art.length === 2) {
       const clash = div('clash');
       clash.append(img(def.art[0], 'a1'), img(def.art[1], 'a2'));
       art.append(clash, div('flash'));

@@ -1,3 +1,4 @@
+import { jiarenArtifactName, jiarenReleaseUrl, type JiarenRole } from '../shared/cqz/jiarenUpdates';
 import { createHash } from 'node:crypto';
 import { mkdir, open, rename, rm, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -11,6 +12,7 @@ const API_TIMEOUT_MS = 15_000;
 export interface MacBackendDeps {
   /** RELEASES_API, or LOLPING_UPDATE_TEST_URL. */
   apiBase: string;
+  jiarenFeed?: { repository: string; role: JiarenRole };
   currentVersion: string;
   fetch: typeof fetch;
   downloadsDir: string;
@@ -65,7 +67,7 @@ export class MacBackend implements UpdateBackend {
   constructor(private readonly deps: MacBackendDeps) {}
 
   private get headers(): Record<string, string> {
-    return { 'User-Agent': `lolPing/${this.deps.currentVersion}` };
+    return { 'User-Agent': `${this.deps.jiarenFeed ? 'Jiaren' : 'lolPing'}/${this.deps.currentVersion}` };
   }
 
   async check(): Promise<UpdateInfo | null> {
@@ -73,6 +75,7 @@ export class MacBackend implements UpdateBackend {
     // Anything unexpected (a captive portal's page, a rate-limit message, a changed API) is a failed check, never an update.
     if (!isObj(release)) throw new Error('GitHub sent an unexpected answer');
     const { tag_name: tag, html_url: htmlUrl, assets } = release;
+    const feed = this.deps.jiarenFeed;
     const notesUrl = httpUrl(htmlUrl);
     if (typeof tag !== 'string' || !notesUrl || !Array.isArray(assets)) throw new Error('GitHub sent an unexpected answer');
 
@@ -80,16 +83,19 @@ export class MacBackend implements UpdateBackend {
     const version = tag.startsWith('v') ? tag.slice(1) : '';
     if (!isVersion(version) || !isNewer(version, this.deps.currentVersion)) return this.noUpdate();
 
-    const wanted = dmgName(version);
+    const trustedNotes = feed ? jiarenReleaseUrl(htmlUrl, feed.repository, version) : notesUrl;
+    if (!trustedNotes) throw new Error('Unexpected release location');
+    const wanted = feed ? jiarenArtifactName(feed.role, version) : dmgName(version);
     const found = assets.find((a): a is Record<string, unknown> => isObj(a) && a.name === wanted);
     if (!found) return this.noUpdate(); // the disk image isn't uploaded (yet): nothing to offer a Mac
-    const url = httpUrl(found.browser_download_url);
+    const url = feed ? jiarenReleaseUrl(found.browser_download_url, feed.repository, version, wanted)
+      : httpUrl(found.browser_download_url);
     if (!url) throw new Error('GitHub sent an unexpected answer');
     const size = typeof found.size === 'number' && Number.isFinite(found.size) && found.size > 0 ? Math.floor(found.size) : 0;
     const digest = typeof found.digest === 'string' ? found.digest : null;
 
     this.asset = { version, name: wanted, url, size, digest };
-    return { version, notesUrl };
+    return { version, notesUrl: trustedNotes };
   }
 
   async download(info: UpdateInfo, onProgress: (percent: number) => void, signal: AbortSignal): Promise<void> {
@@ -196,6 +202,7 @@ export class MacBackend implements UpdateBackend {
       const url = `${this.deps.apiBase.replace(/\/+$/, '')}/releases/latest`;
       const res = await this.deps.fetch(url, {
         headers: { ...this.headers, Accept: 'application/vnd.github+json' },
+        ...(this.deps.jiarenFeed ? { redirect: 'error' } : {}),
         signal: abort.signal,
       });
       if (!res.ok) {

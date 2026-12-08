@@ -94,3 +94,13 @@
 [data-platform="mac"] .expBody > .card { min-height: 40px; padding: 8px 46px 8px 28px; border-radius: 0; box-shadow: none; background: transparent; }
 [data-platform="mac"] .expBody > * + *, [data-platform="mac"] .expBody > * + .card { border-top: .5px solid var(--mac-sep); }
 [data-platform="mac"] .expPane { padding: 10px 14px 12px 28px; }
+
+[data-platform="mac"][data-jiaren-theme="sketch"] {
+  --mac-content: light-dark(#f4f1e8, #191f1b);
+  --mac-row: light-dark(#fffdf8, #202923);
+  --mac-sep: light-dark(#d8ddd0, #48574b);
+  --mac-sub: light-dark(#546458, #b9cbba);
+  --mac-track: light-dark(#dce4d6, #405244);
+  --mac-sel: light-dark(#eaf0e5, #34483a);
+  color-scheme: light dark;
+}

@@ -1,0 +1,7 @@
+{
+  "roles": {
+    "host": { "bundleId": "com.fuscherry.jiaren.host", "productName": "佳人主端", "artifactRole": "Host" },
+    "guest": { "bundleId": "com.fuscherry.jiaren.guest", "productName": "佳人客端", "artifactRole": "Guest" }
+  },
+  "updateRepository": null
+}

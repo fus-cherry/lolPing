@@ -33,3 +33,24 @@
 .cqzInvite { padding: 6px; display: grid; gap: 6px; border: 1px solid var(--colorNeutralStroke2); margin: 6px 0; }
 .cqzInvite textarea { display: block; width: 100%; box-sizing: border-box; overflow-wrap: anywhere; }
 .cqzInvite img { width: min(240px,100%); height: auto; }
+
+/* Sketchbook is a paint-only theme: room IDs, focus order and composer state are shared with Classic. */
+[data-jiaren-theme="sketch"] .cqzDesk {
+  background: var(--colorNeutralBackground1);
+  padding: clamp(10px, 2vw, 20px);
+  border-radius: 15px;
+}
+[data-jiaren-theme="sketch"] .cqzHead { padding-bottom: 12px; border-bottom: 1px solid var(--colorNeutralStroke2); }
+[data-jiaren-theme="sketch"] .cqzHead strong { font-size: 21px; letter-spacing: .04em; }
+[data-jiaren-theme="sketch"] .cqzCurrent {
+  padding: 9px 10px; margin-block: 9px; border-inline-start: 3px solid var(--colorBrandStroke1);
+  background: var(--colorNeutralBackground2);
+}
+[data-jiaren-theme="sketch"] .cqzTabs { gap: 8px; }
+[data-jiaren-theme="sketch"] .cqzColumns { gap: 12px; }
+[data-jiaren-theme="sketch"] .cqzEvents li { padding: 7px 9px; }
+[data-jiaren-theme="sketch"] .cqzDesk button { min-height: 27px; }
+@media (max-width: 580px) {
+  [data-jiaren-theme="sketch"] .cqzColumns { grid-template-columns: minmax(0, 1fr); }
+  [data-jiaren-theme="sketch"] .cqzColumns :is(nav, aside) { grid-column: 1; border-right: 0; padding-right: 0; }
+}

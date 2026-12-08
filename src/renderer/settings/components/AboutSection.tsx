@@ -14,7 +14,7 @@ const MAC = api.platform === 'mac';
  * `update`: the update checker's state, or null when this build has none (a development build), which hides every
  * update control. The state is read once by the page, which also shows the automatic-check switch.
  */
-export function AboutSection({ icon, update }: { icon: ReactNode; update: UpdateState | null }) {
+export function AboutSection({ icon, update, jiaren = false }: { icon: ReactNode; update: UpdateState | null; jiaren?: boolean }) {
   const t = useText();
   const [about, setAbout] = useState<About | null>(null);
   // Limitations and problems come translated from the main process: re-read them when the language changes.
@@ -28,7 +28,7 @@ export function AboutSection({ icon, update }: { icon: ReactNode; update: Update
       <SettingRow icon={icon} title={t.about}
         description={(
           <>
-            {t.aboutDesc(about.version)}
+            {jiaren ? t.jiarenAbout(about.version) : t.aboutDesc(about.version)}
             {note ? <span className="desc">{note}</span> : null}
           </>
         )}>

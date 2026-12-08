@@ -53,7 +53,7 @@ import { RELAYS } from './relays';
 import { RelayTransport } from './relayTransport';
 import { OverlayManager, type AskClick, type AskRelease, type SharedEmote, type SharedPing } from './overlayManager';
 import {
-  assetPath, buildResourcePath, contextHelperPath, CQZ_BUILD_ID, CQZ_BUILD_PROTOCOL, CQZ_BUILD_ROLE, helperExePath, IS_LINUX, IS_MAC, IS_PORTABLE, linuxSetupScriptPath, PLATFORM,
+  assetPath, buildResourcePath, contextHelperPath, CQZ_BUILD_ID, CQZ_BUILD_PROTOCOL, CQZ_BUILD_ROLE, helperExePath, IS_LINUX, IS_MAC, IS_PORTABLE, JIAREN_BUILD_NAME, JIAREN_UPDATE_REPOSITORY, linuxSetupScriptPath, PLATFORM,
   PORTABLE_DATA_DIR, settingsDir,
 } from './paths';
 import { deriveRoomKeys } from './roomCrypto';
@@ -111,7 +111,7 @@ if (IS_LINUX) {
 registerAppScheme();
 app.setAppUserModelId(CQZ_BUILD_ID ?? 'com.lolping.app');
 if (CQZ_BUILD_ROLE) {
-  if (CQZ_BUILD_PROTOCOL === 2) app.setName(CQZ_BUILD_ROLE === 'host' ? 'CQZ Host V2' : 'CQZ Guest V2');
+  if (JIAREN_BUILD_NAME) app.setName(JIAREN_BUILD_NAME);
   const data = settingsDir();
   mkdirSync(data, { recursive: true });
   app.setPath('userData', data);
@@ -314,11 +314,16 @@ function start(): void {
   const testUrl = process.env.LOLPING_UPDATE_TEST_URL || undefined;
   // Linux packages are updated manually until a Linux release feed is published. A portable build is replaced by hand too:
   // electron-updater would download the installer and turn it into an installed copy.
-  const updater = !CQZ_BUILD_ROLE && !IS_LINUX && !IS_PORTABLE && (app.isPackaged || testUrl) ? createUpdater() : null;
+  // Branded builds require a dedicated configured feed. Never use the legacy or dev override as a fallback.
+  const jiarenFeed = CQZ_BUILD_ROLE && JIAREN_UPDATE_REPOSITORY
+    ? { role: CQZ_BUILD_ROLE, repository: JIAREN_UPDATE_REPOSITORY } : undefined;
+  const updater = (jiarenFeed && IS_MAC && app.isPackaged)
+    || (!CQZ_BUILD_ROLE && !IS_LINUX && !IS_PORTABLE && (app.isPackaged || testUrl)) ? createUpdater() : null;
   function createUpdater(): Updater {
     const backend = IS_MAC
       ? new MacBackend({
-        apiBase: testUrl ?? RELEASES_API,
+        apiBase: jiarenFeed ? `https://api.github.com/repos/${jiarenFeed.repository}` : testUrl ?? RELEASES_API,
+        jiarenFeed,
         currentVersion: app.getVersion(),
         fetch,
         downloadsDir: app.getPath('downloads'),
@@ -454,7 +459,7 @@ function start(): void {
   const status = (): AppStatus => {
     const helper = helperStatus();
     return {
-      enabled, helper, staleAccess, appLocalInput, portable: IS_PORTABLE || undefined,
+      enabled, helper, staleAccess, appLocalInput, jiarenRole: cqzDesk?.role, portable: IS_PORTABLE || undefined,
       ...(IS_LINUX && helper === 'noAccess' && helperErrorCode === 'needsSetup' && setupCommand ? { linuxSetup: { command: setupCommand } } : {}),
     };
   };
@@ -887,7 +892,7 @@ function start(): void {
       openTextWindow(screen.getCursorScreenPoint(), {
         placeholder: t.cqzChat, composeBeforePicking: true, draft: quickDrafts.get(compose.key) ?? '',
         allowRoomSwitch: appLocalInput && cqzDesk.role === 'host',
-        roomKeys: settings.cqzRoomKeys,
+        roomKeys: settings.cqzRoomKeys, theme: settings.cqzTheme,
         keyboardHint: direct ? (zh ? '回车发送 · Esc 关闭' : 'Enter sends · Esc closes')
           : (zh ? 'Tab 选人 · ↑↓ 移动 · 空格勾选 · 回车返回输入框' : 'Tab picks recipients · ↑↓ moves · Space checks · Enter returns to message'),
         scope: compose.roomName + (direct ? ' → ' + direct.name : ''),
@@ -1645,7 +1650,7 @@ function start(): void {
         if (menuSignature === lastQuickMenu) return;
         lastQuickMenu = menuSignature;
         const send = cqzDesk.quickGuestSignal();
-        tray.setDesk(zh ? 'CQZ 客端' : 'CQZ Guest', menuSignature, [
+        tray.setDesk(zh ? '佳人客端' : 'Jiaren Guest', menuSignature, [
           { label: zh ? '快速聊天…' : 'Quick chat…', enabled: desk.guest.phase === 'online' && enabled && featureOn(settings, 'roomText'), click: () => openCqzText() },
           ...(send ? [{ label: zh ? '发信号给主端' : 'Send signal to host', enabled, submenu: signalItems(zh, send) }] : []),
           { label: zh ? '加入房间 / 会话' : 'Join room / conversation', click: () => open('rooms') },
@@ -1668,7 +1673,7 @@ function start(): void {
         !settingsWindow()?.isFocused() && Date.now() - lastDeskAlert > 5000) {
         lastDeskAlert = Date.now();
         const label = desk.rooms.find((r) => r.id === notify.roomId)?.name ?? 'CQZ';
-        const toast = new Notification({ title: 'CQZ · ' + label,
+        const toast = new Notification({ title: (zh ? '佳人 · ' : 'Jiaren · ') + label,
           body: zh ? '有新事项，请在收件台处理。' : 'A new request is in the inbox.', silent: true });
         toast.on('click', () => openDesk('inbox', notify.roomId));
         toast.show();
@@ -1718,7 +1723,7 @@ function start(): void {
           ],
         };
       });
-      tray.setDesk(zh ? 'CQZ 主端' : 'CQZ Host', menuSignature, [
+      tray.setDesk(zh ? '佳人主端' : 'Jiaren Host', menuSignature, [
         ...(current ? [
           { label: (zh ? '当前：' : 'Current: ') + current.name, enabled: false },
           { label: zh ? '快速聊天…' : 'Quick chat…', enabled: !!onlineByRoom.get(current.id)?.length && enabled && featureOn(settings, 'roomText'),

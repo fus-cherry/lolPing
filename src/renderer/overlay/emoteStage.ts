@@ -11,6 +11,7 @@ export interface EmoteOptions {
   tag?: PingTag;
   /** Stays on screen until `clear`, as a still once its animation has played (the teammate's, until it fades). */
   keep?: boolean;
+  artwork?: string;
 }
 
 /** A kept emote's envelope never reaches its goodbye: this is longer than anyone leaves lolPing running. */
@@ -64,7 +65,8 @@ export class EmoteStage {
     };
     this.live.set(owner, live);
 
-    if (art.kind === 'bundled') this.showBundled(live, art.slug, opts.keep === true);
+    if (opts.artwork) root.append(emoteFxContent(0, opts.artwork));
+    else if (art.kind === 'bundled') this.showBundled(live, art.slug, opts.keep === true);
     else if (art.kind === 'custom') root.append(emoteFxContent(art.fx, art.url));
     else root.append(envelope(bubble(), 0));
 

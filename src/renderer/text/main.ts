@@ -87,6 +87,7 @@ input.addEventListener('keydown', (event) => {
 void window.textApi.strings().then((t) => {
   if (!t) return;
   words = t;
+  document.documentElement.dataset.theme = t.theme ?? 'classic';
   input.placeholder = t.placeholder;
   const scope = document.getElementById('scope');
   if (scope && t.scope) { scope.textContent = t.scope; scope.hidden = false; }

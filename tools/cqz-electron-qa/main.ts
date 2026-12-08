@@ -8,7 +8,7 @@ import { TEXT_CH } from '../../src/shared/ipc';
 import { chooseRoomShortcut, parseRoomShortcut } from '../../src/shared/cqz/roomKeys';
 import { CqzDesk } from '../../src/main/cqz/desk';
 import { CqzGuest, CqzHost } from '../../src/main/cqz/service';
-import { createIdentity, isLanIPv4, openPeer, parseInvite } from '../../src/main/cqz/tls';
+import { createIdentity, isLanIPv4, openPeer, parseInvite, type CqzInvite } from '../../src/main/cqz/tls';
 
 const temporary = process.env.CQZ_OFFSCREEN_PROFILE ?? mkdtempSync(join(tmpdir(), 'cqz-offscreen-session-'));
 mkdirSync(temporary, { recursive: true });
@@ -16,7 +16,14 @@ app.setName('CQZ Internal Offscreen QA');
 app.setPath('userData', temporary);
 app.setPath('sessionData', temporary);
 const desk = new CqzDesk(), host = new CqzHost(desk, () => 'QA 主端', true);
-const a = new CqzGuest(() => '前台 A', true), b = new CqzGuest(() => '前台 B', true), c = new CqzGuest(() => '仓库 C', true);
+let replacement: CqzInvite | undefined;
+const discoveryRequests: CqzInvite[] = [];
+const a = new CqzGuest(() => '前台 A', true), b = new CqzGuest(() => '前台 B', true);
+const late = new CqzGuest(() => '前台 D', true);
+const c = new CqzGuest(() => '仓库 C', true, async (original) => {
+  discoveryRequests.push(original);
+  return replacement ? { ...original, host: replacement.host, port: replacement.port } : null;
+});
 let H: BrowserWindow | undefined, A: BrowserWindow | undefined, T: BrowserWindow | undefined;
 const hv = () => ({ role:'host',network:'online',...desk.snapshot(),sends:host.snapshotDispatches(),prompts:host.prompts.values() });
 const av = () => ({ role:'guest',guest:a.snapshot() });
@@ -100,7 +107,7 @@ async function checkKeyboardChat(front: string, back: string) {
   const options = desk.quickRoom(front)?.people.map((p) => ({ id: p.id, name: p.name })) ?? [];
   assert.equal(options.length, 2);
   ipcMain.handle(TEXT_CH.strings, (e) => e.sender === w.webContents ? {
-    placeholder: 'Test', hint: '', scope: '当前：前台', composeBeforePicking: true, allowRoomSwitch: true,
+    placeholder: 'Test', hint: '', scope: '当前：前台', composeBeforePicking: true, allowRoomSwitch: true, theme: 'sketch',
     roomKeys: { slotMods: MOD.ctrl | MOD.alt, previous: { mods: MOD.ctrl | MOD.alt, vk: 0x21 }, next: { mods: MOD.ctrl | MOD.alt, vk: 0x22 } },
     recipients: { options, label: '前台名单', all: '全选' }, draft: '键盘草稿',
   } : null);
@@ -119,6 +126,7 @@ async function checkKeyboardChat(front: string, back: string) {
   await w.loadFile(join(__dirname, 'text.html'));
   await wait(() => renderer<boolean>(w, 'wait for chat scope', "document.querySelector('#scope')?.textContent === '当前：前台'"),
     'chat scope was not shown');
+  assert.equal(await renderer<string>(w, 'read the IPC-selected theme', 'document.documentElement.dataset.theme'), 'sketch');
   const key = (key: string, options: Record<string, unknown> = {}) =>
     renderer<boolean>(w, 'chat key ' + key, `document.activeElement.dispatchEvent(new KeyboardEvent('keydown',
       ${JSON.stringify({ key, bubbles: true, cancelable: true, ...options })}))`);
@@ -127,13 +135,30 @@ async function checkKeyboardChat(front: string, back: string) {
   await wait(() => drafted === '键盘选择后发送', 'draft did not reach test IPC');
   await key('2', { code: 'Digit2', metaKey: true }); // old default no longer participates
   await key('2', { code: 'Digit2', ctrlKey: true, altKey: true, isComposing: true });
+  await renderer(w, 'composition end boundary: do not switch', `(() => {
+    const e = new KeyboardEvent('keydown', { key: '2', code: 'Digit2', ctrlKey: true, altKey: true, bubbles: true });
+    Object.defineProperty(e, 'keyCode', { value: 229 });
+    if (e.keyCode !== 229 || e.isComposing) throw Error('bad IME fixture');
+    document.activeElement.dispatchEvent(e);
+    return true;
+  })()`);
+  assert.equal(moved.length, 0);
   await key('2', { code: 'Digit2', ctrlKey: true, altKey: true });
   await wait(() => moved.length === 1, 'keyboard room switch missing');
   assert.deepEqual(moved, [{ room: back, draft: '键盘选择后发送' }]);
   assert.equal(sent.length, 0);
   await key('Tab'); await key('ArrowDown'); await key(' ', { code: 'Space' }); await key('Enter');
   assert.equal(sent.length, 0);
-  await key('Enter', { isComposing: true }); await key('Enter');
+  await key('Enter', { isComposing: true });
+  await renderer(w, 'composition end boundary: do not submit', `(() => {
+    const e = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true });
+    Object.defineProperty(e, 'keyCode', { value: 229 });
+    if (e.keyCode !== 229 || e.isComposing) throw Error('bad IME fixture');
+    document.activeElement.dispatchEvent(e);
+    return true;
+  })()`);
+  assert.equal(sent.length, 0);
+  await key('Enter');
   await wait(() => sent.length === 1, 'send after keyboard target selection');
   assert.deepEqual(sent, [{ text: '键盘选择后发送', list: [options[1].id] }]);
   console.log('PASS offscreen Electron keyboard: visible room, customized slot change with draft, no IME send, Tab/arrows/Space and one exact recipient.');
@@ -212,6 +237,25 @@ async function check() {
   await wait(()=>[a,b].every(g=>g.snapshot().history.some(x=>x.text==='前台未发送的内容')),'group receipt on A and B');
   assert.ok(!c.snapshot().history.some(x=>x.text==='前台未发送的内容'));
   await checkKeyboardChat(front.id, back.id);
+  const beforeLate = desk.audience(front.id)!;
+  assert.ok(late.join(code));
+  await wait(() => desk.snapshot().inbox.some((e) => e.kind === 'join' && e.request.phase === 'pending'
+    && e.roomId === front.id && e.request.name === '前台 D'), 'late guest request');
+  for (const e of desk.snapshot().inbox)
+    if (e.kind === 'join' && e.request.phase === 'pending' && e.request.name === '前台 D')
+      assert.ok(host.decide(e.roomId, e.request.roomEpoch, e.id, true));
+  await wait(() => late.snapshot().phase === 'online', 'late guest approved');
+  const dispatch = host.dispatch(beforeLate, 'all', '只发给快照中两人');
+  assert.ok(dispatch);
+  await wait(() => [a, b].every((g) => g.snapshot().history.some((m) => m.direction === 'in' && m.text === '只发给快照中两人')),
+    'original snapshot group');
+  assert.ok([late, c].every((g) => !g.snapshot().history.some((m) => m.text === '只发给快照中两人')));
+  const fresh = desk.audience(front.id)!;
+  const recipients = desk.snapshot().members.filter((m) => m.roomId === front.id && m.name !== '前台 B');
+  assert.equal(recipients.length, 2);
+  assert.ok(host.dispatch(fresh, recipients.map((m) => m.id), '明确选中 A 和 D'));
+  await wait(() => [a, late].every((g) => g.snapshot().history.some((m) => m.text === '明确选中 A 和 D')), 'explicit subset group');
+  assert.ok([b, c].every((g) => !g.snapshot().history.some((m) => m.text === '明确选中 A 和 D')));
   const wrong=await createIdentity();
   const invite=parseInvite(warehouse, true)!;
   await new Promise<void>((resolve,reject)=>{
@@ -221,17 +265,28 @@ async function check() {
     socket.once('error',()=>resolve());
   });
   assert.ok(host.phase(front.id,'closed')); assert.equal(c.snapshot().phase,'online');
-  await wait(()=>a.snapshot().phase==='rejected'&&b.snapshot().phase==='rejected','front close disconnects only A and B');
+  await wait(()=>[a,b,late].every((g) => g.snapshot().phase==='rejected'),'front close disconnects only its members');
   const previous=desk.audience(back.id)!;
   await host.close();
   await wait(()=>c.snapshot().phase==='disconnected','detect listener interruption');
-  await host.listen(ip,identity,invite.port);
+  // Two distinct loopback/LAN endpoints in one runner. Inject discovery output to exercise routing, not Bonjour multicast.
+  await host.listen(ip,identity);
+  replacement = parseInvite(host.invite(back.id)!,true)!;
+  if (replacement.port === invite.port) {
+    await host.close();
+    await host.listen(ip,identity,invite.port === 65535 ? 65534 : invite.port + 1);
+    replacement = parseInvite(host.invite(back.id)!,true)!;
+  }
+  assert.notEqual(replacement.port, invite.port);
   assert.ok(c.reconnect());
+  assert.equal(discoveryRequests.length, 1);
+  assert.equal(discoveryRequests[0].port, invite.port);
   await wait(()=>c.snapshot().phase==='online','warehouse reconnect');
   assert.equal(c.snapshot().roomName,'仓库');
   assert.equal(host.dispatch(previous,[],'不得发送的旧草稿'),null);
   assert.ok(c.send('已经重连'));
   await wait(()=>c.snapshot().history.some(m=>m.text==='已经重连'&&m.state==='delivered'),'message after reconnect');
+  console.log('PASS scope: late join excluded from old group, selected two out of three, injected discovery recovers a changed endpoint. Bonjour multicast is not tested.');
   console.log('PASS Mac arm64 offscreen Electron: role entry, two room codes, local TCP/TLS 1+3, approval/reply and draft preservation, explicit group isolation, independent close, wrong CA rejected and resumed only the original room.');
 }
 const watchdog=setTimeout(()=>void finish(2),42000);
@@ -239,7 +294,7 @@ void check().then(()=>finish(0),(e)=>{console.error(e);return finish(1)});
 let finishing=false;
 async function finish(code:number){
   if(finishing)return; finishing=true;clearTimeout(watchdog);
-  for(const g of [a,b,c])g.leave();
+  for(const g of [a,b,c,late])g.leave();
   try{await host.close()}catch{}
   H?.destroy(); A?.destroy(); T?.destroy(); app.exit(code);
 }

@@ -1,3 +1,4 @@
+import { sketchReaction, sketchSignal } from '../../shared/cqz/sketchArt';
 import { EMOTE_CATALOG } from '../../shared/emoteCatalog';
 import {
   CUSTOM_EMOTE_URL, allEmoteAssetFiles, catalogEmote, customAnimUrl, customHash, customSoundUrl, customStillUrl, emoteSoundUrl,
@@ -79,8 +80,8 @@ function applySettings(s: OverlaySettings): void {
   pingWheel.setSize(s.wheelSizePx);
   emoteWheel.setSize(s.wheelSizePx);
   texts.setDanmaku({ sizePx: s.danmakuSizePx, speed: s.danmakuSpeed });
-  pingWheel.setItems(pingsFor(s.wheel).map(pingItem));
-  emoteWheel.setItems(s.emoteWheel.map((ref) => emoteItem(ref, s.customEmotes)));
+  pingWheel.setItems(pingsFor(s.wheel).map((def) => pingItem(def, s.cqzTheme)));
+  emoteWheel.setItems(s.emoteWheel.map((ref) => emoteItem(ref, s.customEmotes, s.cqzTheme)));
   const { ping, emote } = centerIcons(s);
   pingWheel.setCenterIcon(ping);
   emoteWheel.setCenterIcon(emote);
@@ -94,6 +95,7 @@ function ping(def: PingDef, x: number, y: number, tag?: PingTag, keep = false, m
   if (ours) dropKeptPing();
   const el = spawnPing(pingLayer, def, x, y, {
     sizePx: settings.pingSizePx, durationS: settings.pingDurationS, tag, keep, owner, label, thinking, tagOnly,
+    artwork: settings.cqzTheme === 'sketch' ? sketchSignal(def.id) : undefined,
   });
   if (ours) keptPing = el;
   if (!mate.silent) sounds.play(def.sound, volume());
@@ -126,13 +128,14 @@ function dressWheel(ask: boolean): void {
   pingSvg.classList.toggle('ask', ask);
   const { tag, labels, disabled } = settings.ask;
   pingSvg.style.setProperty('--ask', tagColorCss(tag.color, tag.rgb));
-  pingWheel.setItems(pingsFor(settings.wheel).map((def) => (ask ? { ...pingItem(def), label: labels[def.id] } : pingItem(def))));
+  pingWheel.setItems(pingsFor(settings.wheel).map((def) => (ask ? { ...pingItem(def, settings.cqzTheme), label: labels[def.id] } : pingItem(def, settings.cqzTheme))));
   pingWheel.setDimmed(ask ? disabled : []);
   pingWheel.setCenterLabel(ask ? tag.name : null);
 }
 
 function emote(owner: string, art: EmoteArt, x: number, y: number, tag?: PingTag, keep = false): void {
-  stage.spawn(owner, art, x, y, { sizePx: settings.emoteSizePx, tag, keep });
+  const artwork = art.kind === 'bundled' && settings.cqzTheme === 'sketch' ? sketchReaction(art.slug) : undefined;
+  stage.spawn(owner, art, x, y, { sizePx: settings.emoteSizePx, tag, keep, artwork });
   if (!settings.emoteSound) return;
   if (art.kind === 'bundled' && catalogEmote(art.slug)?.hasSound) sounds.play(`emote:${art.slug}`, volume());
   if (art.kind === 'custom' && art.sound) void sounds.playUrl(art.sound, volume());

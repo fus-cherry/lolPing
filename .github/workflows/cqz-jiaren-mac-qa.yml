@@ -1,0 +1,39 @@
+name: Jiaren macOS simulation only
+on:
+  push:
+    branches: [cqz/jiaren-sketch]
+    paths: [.github/workflows/cqz-jiaren-mac-qa.yml]
+permissions:
+  contents: read
+concurrency:
+  group: cqz-jiaren-mac-qa
+  cancel-in-progress: false
+jobs:
+  mac:
+    if: github.repository == 'fus-cherry/lolPing' && github.ref == 'refs/heads/cqz/jiaren-sketch'
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Type check and native input simulation
+        run: |
+          npm run typecheck
+          npm run test:helper
+      - name: Source build
+        run: npm run build
+      - name: macOS offscreen expanded room, theme and keyboard regression
+        run: node tools/cqz-electron-qa/run.mjs
+      - name: macOS quick-room data-path benchmark
+        if: ${{ !cancelled() }}
+        run: node tools/cqz-quick-perf.mjs
+      - name: Full macOS test suite
+        if: ${{ !cancelled() }}
+        run: npm test

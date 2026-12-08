@@ -65,7 +65,7 @@ export function Desk({ state, api, zh, roomShortcuts = false, roomKeys = DEFAULT
     } catch { setResult({ bad: true, text: errors(say, '') }); return { ok: false }; }
     finally { busyRef.current = false; setBusy(false); }
   };
-  return <section className="cqzDesk" aria-label={say('CQZ V2 房间工作台', 'CQZ V2 rooms')}>
+  return <section className="cqzDesk" aria-label={say('佳人房间工作台', 'Jiaren rooms')}>
     {result && <p role={result.bad ? 'alert' : 'status'} className={result.bad ? 'cqzWarning' : ''}>{result.text}</p>}
     {state.role === 'host' ? <HostDesk state={state} say={say} busy={busy} cmd={cmd} api={api} roomShortcuts={roomShortcuts} roomKeys={roomKeys} /> : <GuestDesk state={state.guest} navigation={state.navigation} say={say} busy={busy} cmd={cmd} />}
   </section>;
@@ -215,7 +215,7 @@ function HostDesk({ state, say, cmd, busy, api, roomShortcuts, roomKeys }: { sta
       if (!e.repeat) { queryRef.current?.focus(); queryRef.current?.select(); }
     }
   }}>
-    <header className="cqzHead"><div><strong>{say('CQZ 主端', 'CQZ Host')} · V2</strong>
+    <header className="cqzHead"><div><strong>{say('佳人主端', 'Jiaren Host')}</strong>
       <p className={state.network === 'online' ? '' : 'cqzWarning'}>{state.network === 'online' ?
         say('局域网监听已启动；客端在线以实际接入为准', 'LAN listener ready; guest status requires a connection') :
         state.network === 'starting' ? say('正在启动局域网', 'Starting LAN') : state.network === 'disabled' ? say('房间功能已关闭', 'Rooms are disabled') : say('局域网或身份存储不可用', 'LAN or identity storage unavailable')}</p></div>
@@ -518,7 +518,7 @@ function GuestDesk({ state, navigation, say, cmd, busy }: {
   const composerRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { if (navigation?.compose) requestAnimationFrame(() => composerRef.current?.focus()); }, [navigation]);
   return <>
-    <header className="cqzHead"><strong>{say('CQZ 客端', 'CQZ Guest')} · V2</strong></header>
+    <header className="cqzHead"><strong>{say('佳人客端', 'Jiaren Guest')}</strong></header>
     <p role="status">{phaseLabel(say, state.phase)}{state.roomName && ' · ' + state.roomName}{state.hostName && ' · ' + state.hostName}</p>
     {state.error && <p className="cqzWarning">{errors(say, state.error)}</p>}
     {state.phase === 'idle' ? <form className="cqzInline" onSubmit={(e) => {

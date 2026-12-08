@@ -139,6 +139,7 @@ export interface TextBoxText {
   allowRoomSwitch?: boolean;
   roomKeys?: CqzRoomKeys;
   keyboardHint?: string;
+  theme?: 'classic' | 'sketch';
   scope?: string;
 }
 
@@ -231,6 +232,8 @@ export interface AppStatus {
   staleAccess?: boolean;
   /** CQZ2 macOS: system-wide input helper intentionally not running. */
   appLocalInput?: boolean;
+  /** Fixed role or explicitly enabled CQZ2 development workspace. */
+  jiarenRole?: 'host' | 'guest';
   /**
    * Linux only: the helper can't read /dev/input yet (a Wayland session without access). `command` is the line that
    * sets that up by hand; the Set up button does the same.

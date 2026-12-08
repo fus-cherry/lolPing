@@ -8,15 +8,18 @@ if (process.platform !== 'darwin' || (role !== 'host' && role !== 'guest')) {
   process.exit(2);
 }
 const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+const jiaren = JSON.parse(readFileSync(new URL("../config/jiaren.json", import.meta.url), "utf8"));
 const label = role === 'host' ? 'Host' : 'Guest';
 const v2 = process.env.CQZ_PACKAGE_V2 === '1';
+const productName = v2 ? jiaren.roles[role].productName : `CQZ ${label}`;
 await build({
   targets: Platform.MAC.createTarget(['dmg'], Arch.arm64),
   publish: 'never',
   config: {
-    appId: `com.fuscherry.cqz.${role}${v2 ? '.v2' : ''}`,
-    productName: `CQZ ${label}${v2 ? ' V2' : ''}`,
-    extraMetadata: { cqzBuildRole: role, ...(v2 ? { cqzBuildProtocol: 2, productName: `CQZ ${label} V2` } : {}) },
+    appId: v2 ? jiaren.roles[role].bundleId : `com.fuscherry.cqz.${role}`,
+    productName,
+    ...(v2 ? { publish: null } : {}),
+    extraMetadata: { cqzBuildRole: role, ...(v2 ? { cqzBuildProtocol: 2, productName } : {}) },
     forceCodeSigning: true,
     mac: {
       notarize: false,
@@ -26,6 +29,6 @@ await build({
         "[/]Electron Framework[.]framework[/](?:Versions[/][^/]+[/])?Resources[/].*[.]pak$",
       ],
     },
-    dmg: { sign: true, artifactName: `CQZ-${label}${v2 ? '-V2' : ''}-${'${version}'}-arm64.dmg` },
+    dmg: { sign: true, artifactName: `${v2 ? 'Jiaren' : 'CQZ'}-${label}-${'${version}'}-arm64.dmg` },
   },
 });

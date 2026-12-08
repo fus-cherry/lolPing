@@ -32,6 +32,7 @@ export const keyboardTriggers = (platform: Platform): NamedTrigger[] =>
   platform !== 'win' ? ['alt', 'ctrl', 'shift', 'win'] : ['alt', 'ctrl', 'shift', 'win', 'capslock'];
 
 export type RoomTextStyle = 'spot' | 'danmaku';
+export type CqzTheme = 'classic' | 'sketch';
 
 export interface Settings {
   version: 1;
@@ -77,6 +78,7 @@ export interface Settings {
   /** CQZ2 on macOS only. Out-of-focus interception is explicit opt-in. */
   cqzLegacyMacInput: boolean;
   cqzRoomKeys: CqzRoomKeys;
+  cqzTheme: CqzTheme;
   rejoinRoom: boolean;
   /** Canonical code of the room to rejoin on launch. */
   lastRoomCode: string | null;
@@ -146,6 +148,7 @@ export const DEFAULT_SETTINGS: Settings = {
   cqzRole: null,
   cqzLegacyMacInput: false,
   cqzRoomKeys: DEFAULT_CQZ_ROOM_KEYS,
+  cqzTheme: 'classic',
   rejoinRoom: true,
   lastRoomCode: null,
   roomMuted: false,
@@ -421,6 +424,7 @@ export function normalizeSettings(raw: unknown, platform: Platform = 'win', iden
     allowInternet: bool(r.allowInternet, 'allowInternet'),
     cqzRole: r.cqzRole === 'host' || r.cqzRole === 'guest' ? r.cqzRole : null,
     cqzLegacyMacInput: r.cqzLegacyMacInput === true,
+    cqzTheme: r.cqzTheme === 'sketch' ? 'sketch' : 'classic',
     cqzRoomKeys: readRoomKeys(r.cqzRoomKeys) ?? { ...DEFAULT_CQZ_ROOM_KEYS },
     rejoinRoom: bool(r.rejoinRoom, 'rejoinRoom'),
     lastRoomCode: roomCode(r.lastRoomCode),
@@ -475,7 +479,7 @@ export function triggerLabel(t: TriggerKey, lang: Lang = 'en', platform: Platfor
 export type OverlaySettings = Pick<
   Settings,
   'pingSizePx' | 'pingDurationS' | 'keepLastPing' | 'volume' | 'muted' | 'tickSound' | 'wheelSizePx' | 'wheel' | 'clickPingId'
-  | 'emoteWheel' | 'clickEmoteId' | 'emoteSizePx' | 'emoteSound' | 'customEmotes' | 'danmakuSizePx' | 'danmakuSpeed'
+  | 'cqzTheme' | 'emoteWheel' | 'clickEmoteId' | 'emoteSizePx' | 'emoteSound' | 'customEmotes' | 'danmakuSizePx' | 'danmakuSpeed'
 > & {
   /** The ask wheel: the teammate's name tag, each slice's intent label, and the slices whose intent is off. */
   ask: {
@@ -492,6 +496,7 @@ export const soundLevel = (s: Pick<Settings, 'volume' | 'muted'>): number => (s.
 /** `lang` is the app's language: the ask wheel's labels are in it. */
 export const overlaySettings = (s: Settings, lang: Lang = 'en'): OverlaySettings => ({
   pingSizePx: s.pingSizePx, pingDurationS: s.pingDurationS, keepLastPing: s.keepLastPing, volume: s.volume, muted: s.muted, tickSound: s.tickSound,
+  cqzTheme: s.cqzTheme,
   wheelSizePx: s.wheelSizePx, wheel: [...s.wheel], clickPingId: s.clickPingId,
   emoteWheel: [...s.emoteWheel], clickEmoteId: s.clickEmoteId, emoteSizePx: s.emoteSizePx, emoteSound: s.emoteSound,
   customEmotes: s.customEmotes.map((c) => ({ ...c })),

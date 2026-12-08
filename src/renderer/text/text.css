@@ -20,3 +20,26 @@ small.warn { color: var(--red); }
 #recipient-list label { display: flex; gap: 8px; align-items: center; min-height: 24px; }
 #recipient-list input { flex: none; width: 16px; height: 16px; }
 #recipient-list input:focus-visible { outline: 2px solid var(--gold-4); }
+
+:root[data-theme="sketch"] {
+  color-scheme: light dark;
+  --paper: light-dark(#fffaf0, #202923);
+  --ink: light-dark(#26352b, #edf2e7);
+  --quiet: light-dark(#47584a, #b9cbba);
+  --line: light-dark(#cbd4c4, #637861);
+  --action: light-dark(#3c654f, #a1bea6);
+  --warn: light-dark(#992d27, #ffb4a8);
+  --sans: -apple-system, BlinkMacSystemFont, sans-serif;
+}
+[data-theme="sketch"] main { color: var(--ink); }
+[data-theme="sketch"] .row, [data-theme="sketch"] #recipients {
+  background: var(--paper); border-color: var(--line); border-radius: 7px;
+}
+[data-theme="sketch"] .row:focus-within { border-color: var(--action); }
+[data-theme="sketch"] #scope {
+  color: var(--ink); background: var(--paper); border-inline-start: 3px solid var(--action); border-radius: 5px;
+}
+[data-theme="sketch"] :is(small, #count), [data-theme="sketch"] input::placeholder { color: var(--quiet); }
+[data-theme="sketch"] :is(small.warn, #count.full) { color: var(--warn); }
+[data-theme="sketch"] #recipient-list input { accent-color: var(--action); }
+[data-theme="sketch"] #recipient-list input:focus-visible { outline-color: var(--action); }

@@ -1,3 +1,4 @@
+import { sketchSignal } from '../../shared/cqz/sketchArt';
 import { Dropdown, FluentProvider, motionTokens, Option, webDarkTheme, webLightTheme } from '@fluentui/react-components';
 import {
   ArrowMove24Regular, ArrowSync24Regular, CursorClick24Regular, DataPie24Regular, Games24Regular, Info24Regular, Keyboard24Regular, MusicNote224Regular, Pin24Regular,
@@ -28,7 +29,7 @@ import { TeammateSection } from './components/TeammateSection';
 import { TriggerPicker } from './components/TriggerPicker';
 import { WheelEditor, type PoolItem } from './components/WheelEditor';
 import { TextContext, useText } from './text';
-import { macDarkTheme, macLightTheme } from './macTheme';
+import { jiarenDarkTheme, jiarenLightTheme, macDarkTheme, macLightTheme } from './macTheme';
 import { barFrames } from './navIndicator';
 import { useAppState, type Update } from './useAppState';
 import { useUpdateState } from './useUpdateState';
@@ -84,7 +85,11 @@ export function App() {
   useEffect(() => {
     document.documentElement.dataset.platform = PLATFORM; // mac.css restyles the page for macOS
   }, []);
-  const theme = MAC ? (dark ? macDarkTheme : macLightTheme) : dark ? webDarkTheme : webLightTheme;
+  const sketch = Boolean(status?.jiarenRole && settings?.cqzTheme === 'sketch');
+  useEffect(() => {
+    document.documentElement.dataset.jiarenTheme = sketch ? 'sketch' : 'classic';
+  }, [sketch]);
+  const theme = sketch ? (dark ? jiarenDarkTheme : jiarenLightTheme) : MAC ? (dark ? macDarkTheme : macLightTheme) : dark ? webDarkTheme : webLightTheme;
   return (
     <FluentProvider theme={theme} style={{ background: 'transparent', height: '100%' }}>
       {settings && status ? (
@@ -100,7 +105,8 @@ function SettingsPage({ settings: s, status, update }: { settings: Settings; sta
   const t = useText();
   useEffect(() => {
     document.documentElement.lang = t.lang; // picks the right CJK glyphs
-  }, [t]);
+    if (status.jiarenRole) document.title = t.jiarenName;
+  }, [t, status.jiarenRole]);
   const mainRef = useRef<HTMLElement>(null);
   const updateState = useUpdateState() ?? null; // no update checker in this build, or not known yet: no update controls
   const [active, setActive] = useState(SECTIONS[0].id);
@@ -113,7 +119,7 @@ function SettingsPage({ settings: s, status, update }: { settings: Settings; sta
   const mouseTrigger = s.trigger === 'mouse4' || s.trigger === 'mouse5';
   const customTrigger = typeof s.trigger === 'object';
   const pingPool: PoolItem<PingId>[] = ALL_PINGS.map((p) => ({
-    id: p.id, icon: textureUrl(p.icon), name: t.pingNames[p.id], badge: NEW_PINGS.has(p.id) ? t.wheelNew : undefined,
+    id: p.id, icon: status.jiarenRole && s.cqzTheme === 'sketch' ? sketchSignal(p.id) : textureUrl(p.icon), name: t.pingNames[p.id], badge: NEW_PINGS.has(p.id) ? t.wheelNew : undefined,
   }));
 
   const [entering, setEntering] = useState(true);
@@ -180,8 +186,8 @@ function SettingsPage({ settings: s, status, update }: { settings: Settings; sta
         <div className="brand">
           <img src={textureUrl('pingwheel_basicpingrender')} alt="" />
           <div>
-            <b>lolPing</b>
-            <span className="desc">{t.tagline}</span>
+            <b>{status.jiarenRole ? t.jiarenName : 'lolPing'}</b>
+            <span className="desc">{status.jiarenRole ? t.jiarenTagline : t.tagline}</span>
           </div>
         </div>
         {sections.map((sec) => (
@@ -306,11 +312,22 @@ function SettingsPage({ settings: s, status, update }: { settings: Settings; sta
             ))}
           </Dropdown>
         </SettingRow>
+        {status.jiarenRole ? (
+          <SettingRow icon={<Emoji24Regular />} title={t.jiarenTheme} description={t.jiarenThemeDesc}>
+            <Dropdown aria-label={t.jiarenTheme} value={s.cqzTheme === 'sketch' ? t.jiarenThemeSketch : t.jiarenThemeClassic}
+              selectedOptions={[s.cqzTheme]} onOptionSelect={(_, data) => {
+                if (data.optionValue === 'classic' || data.optionValue === 'sketch') void update({ cqzTheme: data.optionValue });
+              }}>
+              <Option value="classic">{t.jiarenThemeClassic}</Option>
+              <Option value="sketch">{t.jiarenThemeSketch}</Option>
+            </Dropdown>
+          </SettingRow>
+        ) : null}
         {updateState ? (
           <SwitchRow icon={<ArrowSync24Regular />} title={t.autoUpdateCheck} description={t.autoUpdateCheckDesc}
             checked={s.autoUpdateCheck} onChange={(v) => void update({ autoUpdateCheck: v })} />
         ) : null}
-        <AboutSection icon={<Info24Regular />} update={updateState} />
+        <AboutSection icon={<Info24Regular />} update={updateState} jiaren={Boolean(status.jiarenRole)} />
       </main>
     </div>
   );

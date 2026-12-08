@@ -1,3 +1,4 @@
+import { sketchReaction } from '../../../shared/cqz/sketchArt';
 import { Button, Menu, MenuDivider, MenuItem, MenuItemRadio, MenuList, MenuPopover, MenuTrigger, Spinner } from '@fluentui/react-components';
 import {
   CursorClick24Regular, Emoji24Regular, ImageAdd24Regular, ResizeLarge24Regular, Speaker2Regular, Speaker224Regular, SpeakerMuteRegular,
@@ -181,7 +182,7 @@ export function EmoteSection({ settings: s, update, lengthUnit }: { settings: Se
   };
 
   const pool: PoolItem<EmoteRef>[] = [
-    ...EMOTE_CATALOG.map((e) => ({ id: e.slug, icon: emoteIconUrl(e.slug), name: emoteName(e.slug, t.lang, s.customEmotes) })),
+    ...EMOTE_CATALOG.map((e) => ({ id: e.slug, icon: (s.cqzTheme === 'sketch' ? sketchReaction(e.slug) : undefined) ?? emoteIconUrl(e.slug), name: emoteName(e.slug, t.lang, s.customEmotes) })),
     ...s.customEmotes.map((c) => ({
       id: c.id, icon: customStillUrl(customHash(c.id)), name: c.name, tool: soundTool(c),
       onRemove: () => {

@@ -1,7 +1,7 @@
 import { app, BrowserWindow, nativeImage, nativeTheme, type BrowserWindowConstructorOptions } from 'electron';
 import { LOGO_TEXTURE } from '../shared/pings';
 import { SETTINGS_CH } from '../shared/settingsChannels';
-import { assetPath, IS_LINUX, IS_MAC, loadPage, pageUrl, preloadPath } from './paths';
+import { assetPath, IS_LINUX, IS_MAC, JIAREN_BUILD_NAME, loadPage, pageUrl, preloadPath } from './paths';
 
 let win: BrowserWindow | null = null;
 const goneListeners: Array<() => void> = [];
@@ -134,7 +134,7 @@ export function openSettingsWindow(section?: string): BrowserWindow {
     height: 680,
     minWidth: 720,
     minHeight: 520,
-    title: 'lolPing',
+    title: JIAREN_BUILD_NAME ?? 'lolPing',
     icon: nativeImage.createFromPath(assetPath('textures', `${LOGO_TEXTURE}.png`)),
     show: false,
     ...chromeOptions(),
