@@ -27,6 +27,8 @@ jobs:
         run: |
           npm run typecheck
           npm run test:helper
+      - name: Check role-specific window titles before visual simulation
+        run: npm test -- tests/main/settingsWindow.test.ts
       - name: Source build
         run: npm run build
       - name: macOS offscreen expanded room, theme and keyboard regression

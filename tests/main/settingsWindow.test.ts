@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { windows } = vi.hoisted(() => ({ windows: [] as unknown[] }));
+const { windows, branding } = vi.hoisted(() => ({ windows: [] as unknown[], branding: { name: null as string | null } }));
 
 vi.mock('electron', async () => {
   const { EventEmitter: Emitter } = await import('node:events');
@@ -14,7 +14,7 @@ vi.mock('electron', async () => {
   class FakeWindow extends Emitter {
     webContents = new FakeContents();
     destroyed = false;
-    constructor() {
+    constructor(readonly options: { title?: string }) {
       super();
       windows.push(this);
     }
@@ -40,6 +40,7 @@ vi.mock('electron', async () => {
 
 vi.mock('../../src/main/paths', () => ({
   IS_MAC: false, IS_LINUX: false,
+  get JIAREN_BUILD_NAME() { return branding.name; },
   assetPath: () => 'icon.png',
   loadPage: () => Promise.resolve(),
   pageUrl: () => 'lolping://app/settings/index.html',
@@ -47,15 +48,25 @@ vi.mock('../../src/main/paths', () => ({
 }));
 
 type FakeContents = EventEmitter & { openHandler: ((details: { url: string }) => { action: string }) | null };
-type FakeWindow = EventEmitter & { webContents: FakeContents; close(): void };
+type FakeWindow = EventEmitter & { webContents: FakeContents; close(): void; options: { title?: string } };
 type Mod = typeof import('../../src/main/settingsWindow');
 let mod: Mod;
 
 beforeEach(async () => {
   windows.length = 0;
+  branding.name = null;
   vi.resetModules();
   mod = await import('../../src/main/settingsWindow');
 });
+
+it.each([['佳人主端', '佳人主端'], ['佳人客端', '佳人客端'], [null, 'lolPing']])(
+  'uses %s branding without renaming the legacy app',
+  (name, title) => {
+    branding.name = name;
+    mod.openSettingsWindow();
+    expect((windows[0] as FakeWindow).options.title).toBe(title);
+  },
+);
 
 describe('onSettingsWindowGone', () => {
   it('fires when the window closes', () => {

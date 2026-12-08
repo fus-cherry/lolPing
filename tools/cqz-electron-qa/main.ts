@@ -287,7 +287,7 @@ async function check() {
   assert.ok(c.send('已经重连'));
   await wait(()=>c.snapshot().history.some(m=>m.text==='已经重连'&&m.state==='delivered'),'message after reconnect');
   console.log('PASS scope: late join excluded from old group, selected two out of three, injected discovery recovers a changed endpoint. Bonjour multicast is not tested.');
-  console.log('PASS Mac arm64 offscreen Electron: role entry, two room codes, local TCP/TLS 1+3, approval/reply and draft preservation, explicit group isolation, independent close, wrong CA rejected and resumed only the original room.');
+  console.log('PASS Mac arm64 offscreen Electron: role entry, two room codes, local TCP/TLS 1+4, approval/reply and draft preservation, explicit group isolation, independent close, wrong CA rejected and resumed only the original room.');
 }
 const watchdog=setTimeout(()=>void finish(2),42000);
 void check().then(()=>finish(0),(e)=>{console.error(e);return finish(1)});
