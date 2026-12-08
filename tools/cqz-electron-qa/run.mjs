@@ -19,6 +19,8 @@ try {
     writeFile(join(temp, 'text.html'), textHtml),
     build({ entryPoints: [join(project, 'src/renderer/text/main.ts')], bundle: true, platform: 'browser', format: 'iife', outfile: join(temp, 'text.js') }),
     build({ entryPoints: [join(project, 'src/preload/text.ts')], bundle: true, platform: 'node', format: 'cjs', external: ['electron'], outfile: join(temp, 'textPreload.cjs') }),
+    build({ entryPoints: [join(project, 'src/preload/settings.ts')], bundle: true, platform: 'node', format: 'cjs',
+      external: ['electron'], outfile: join(temp, 'settingsPreload.cjs') }),
     copyFile(join(source, 'index.html'), join(temp, 'index.html')),
     copyFile(join(source, 'preload.cjs'), join(temp, 'preload.cjs')),
     build({ entryPoints: [join(source, 'ui.ts')], bundle: true, platform: 'browser', format: 'iife', outfile: join(temp, 'ui.js') }),
@@ -27,6 +29,7 @@ try {
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
   env.CQZ_OFFSCREEN_PROFILE = join(temp, 'profile');
+  env.CQZ_QA_RENDERER_DIR = join(project, 'out/renderer');
   const run = spawnSync(electron, [join(temp, 'main.cjs')], { timeout: 55_000, stdio: 'inherit', env });
   if (run.error) throw run.error;
   if (run.status !== 0) throw new Error('The actual Electron smoke check failed: ' + (run.status ?? run.signal));

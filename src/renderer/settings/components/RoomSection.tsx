@@ -1,4 +1,4 @@
-import { Desk } from '../cqz/Desk';
+import { FrontCard } from '../cqz/FrontCard';
 import { useDesk } from '../cqz/useDesk';
 import { Button, Dropdown, Input, Option, Slider, Spinner } from '@fluentui/react-components';
 import {
@@ -7,7 +7,7 @@ import {
 } from '@fluentui/react-icons';
 import { useEffect, useRef, useState } from 'react';
 import { featureOn } from '../../../shared/features';
-import { resolveLang, type Strings } from '../../../shared/i18n';
+import { type Strings } from '../../../shared/i18n';
 import type { CqzAction, CqzState } from '../../../shared/lanRecipients';
 import { DEFAULT_CQZ_ROOM_KEYS, type CqzRoomKeys } from '../../../shared/cqz/roomKeys';
 import { hotkeyParts, vkLabel } from '../../../shared/keys';
@@ -324,7 +324,7 @@ export function RoomSection({ settings: s, update, lengthUnit, roomShortcuts }: 
           </label>
         </div>
       </SettingRow>
-      {desk && api.cqzDesk ? <Desk state={desk} api={api.cqzDesk} roomShortcuts={roomShortcuts} roomKeys={s.cqzRoomKeys} zh={resolveLang(s.language, navigator.language).startsWith('zh')} /> :
+      {desk && api.cqzDesk ? <FrontCard state={desk} api={api.cqzDesk} roomShortcuts={roomShortcuts} roomKeys={s.cqzRoomKeys} /> :
         cqz && (cqz.role !== null || room.phase === 'idle') ? <CqzCard state={cqz} /> : null}
       {desk?.role === 'host' && roomShortcuts && <RoomKeySettings keys={s.cqzRoomKeys} update={update} />}
       {desk && api.platform === 'mac' && <SwitchRow icon={<Desktop24Regular />}

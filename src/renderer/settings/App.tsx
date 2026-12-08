@@ -179,7 +179,7 @@ function SettingsPage({ settings: s, status, update }: { settings: Settings; sta
     <div className={`app${entering ? ' entering' : ''}`}>
       <div className="titlebar">
         <img src={textureUrl(LOGO_TEXTURE)} alt="" />
-        lolPing
+        {status.jiarenRole ? t.jiarenName : 'lolPing'}
       </div>
       <nav className="side" ref={navRef}>
         <span className="navBar" ref={barRef} />

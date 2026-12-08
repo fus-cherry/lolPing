@@ -268,8 +268,22 @@ function start(): void {
   const allowDeskSender = (event: { sender: Electron.WebContents; senderFrame: Electron.WebFrameMain | null }) =>
     !!event.senderFrame && event.senderFrame === event.sender.mainFrame && event.sender === settingsWindow()?.webContents;
   ipcMain.handle(SETTINGS_CH.cqzDeskState, (event) => allowDeskSender(event) ? cqzDesk?.snapshot() ?? null : null);
-  ipcMain.handle(SETTINGS_CH.cqzDeskCommand, (event, action: unknown, args: unknown) =>
-    allowDeskSender(event) && cqzDesk && featureOn(settings, 'rooms') ? cqzDesk.command(action, args) : { ok: false });
+  ipcMain.handle(SETTINGS_CH.cqzDeskCommand, async (event, action: unknown, args: unknown) => {
+    if (!allowDeskSender(event) || !cqzDesk || !featureOn(settings, 'rooms')) return { ok: false, error: 'roomsDisabled' };
+    if (action === 'quickChat' || action === 'frontFocusRoom') {
+      const raw = args as { roomId?: unknown } | null;
+      const roomId = typeof raw?.roomId === 'string' ? raw.roomId : undefined;
+      if (action === 'quickChat') {
+        if (cqzDesk.role === 'host' && !roomId) return { ok: false, error: 'noRecipients' };
+        return openCqzText(roomId) ? { ok: true } : { ok: false, error: 'noRecipients' };
+      }
+      if (cqzDesk.role !== 'host' || !roomId) return { ok: false };
+      const result = await cqzDesk.command('focusRoom', { roomId });
+      if (result.ok) cqzDesk.navigate('rooms', roomId);
+      return result;
+    }
+    return cqzDesk.command(action, args);
+  });
   cqzDesk?.on('state', () => sendToSettings(SETTINGS_CH.cqzDeskChanged, cqzDesk.snapshot()));
   // An imported emote whose still is gone is dropped; normalising the shorter list repairs the wheel slots that used it.
   const kept = library.present(settings.customEmotes);
@@ -878,10 +892,10 @@ function start(): void {
     reopenQuickRoom = undefined;
     if (next && !quitting) queueMicrotask(() => openCqzText(next));
   });
-  const openCqzText = (roomId?: string): void => {
-    if (!cqzDesk || !enabled || !featureOn(settings, 'roomText') || textOpen || capturing) return;
+  const openCqzText = (roomId?: string): boolean => {
+    if (!cqzDesk || !enabled || !featureOn(settings, 'roomText') || textOpen || capturing) return false;
     const compose = cqzDesk.quickText(roomId);
-    if (!compose) { overlays.toast(text().cqzNoPeers, ''); return; }
+    if (!compose) { overlays.toast(text().cqzNoPeers, ''); return false; }
     const t = text();
     const zh = resolveLang(settings.language, app.getLocale()).startsWith('zh');
     const direct = compose.options.length === 1 ? compose.options[0] : undefined;
@@ -901,11 +915,13 @@ function start(): void {
         choosePrompt: zh ? '请只选一位客端，或在收件台打开具体请求。' : 'Pick one guest or open the specific request in Inbox.',
         ...(direct ? {} : { recipients: { options: compose.options, label: compose.roomName + ' · ' + t.cqzPick, all: t.cqzAll } }),
       });
+      return true;
     } catch (err) {
       console.warn('[cqz-text]', err);
       quickCompose = null;
       textOpen = false;
       syncSuspended();
+      return false;
     }
   };
   const openText = (): void => {

@@ -1,10 +1,12 @@
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, net, protocol } from 'electron';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
+import { join, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { MOD } from '../../src/shared/keys';
-import { TEXT_CH } from '../../src/shared/ipc';
+import { SETTINGS_CH, TEXT_CH } from '../../src/shared/ipc';
+import { DEFAULT_SETTINGS } from '../../src/shared/settings';
 import { chooseRoomShortcut, parseRoomShortcut } from '../../src/shared/cqz/roomKeys';
 import { CqzDesk } from '../../src/main/cqz/desk';
 import { CqzGuest, CqzHost } from '../../src/main/cqz/service';
@@ -13,6 +15,7 @@ import { createIdentity, isLanIPv4, openPeer, parseInvite, type CqzInvite } from
 const temporary = process.env.CQZ_OFFSCREEN_PROFILE ?? mkdtempSync(join(tmpdir(), 'cqz-offscreen-session-'));
 mkdirSync(temporary, { recursive: true });
 app.setName('CQZ Internal Offscreen QA');
+protocol.registerSchemesAsPrivileged([{ scheme: 'jiarenqa', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
 app.setPath('userData', temporary);
 app.setPath('sessionData', temporary);
 const desk = new CqzDesk(), host = new CqzHost(desk, () => 'QA 主端', true);
@@ -24,6 +27,7 @@ const c = new CqzGuest(() => '仓库 C', true, async (original) => {
   discoveryRequests.push(original);
   return replacement ? { ...original, host: replacement.host, port: replacement.port } : null;
 });
+const reviews = new Map<number, { role: 'host' | 'guest'; theme: 'classic' | 'sketch' }>();
 let H: BrowserWindow | undefined, A: BrowserWindow | undefined, T: BrowserWindow | undefined;
 const hv = () => ({ role:'host',network:'online',...desk.snapshot(),sends:host.snapshotDispatches(),prompts:host.prompts.values() });
 const av = () => ({ role:'guest',guest:a.snapshot() });
@@ -196,6 +200,73 @@ async function checkPaintOnly(hostWindow: BrowserWindow, guestWindow: BrowserWin
   console.log('PASS theme: actual Host and Guest workspace geometry unchanged by the new palette.');
 }
 
+async function captureFullSettings() {
+  const dest = process.env.CQZ_QA_SCREENSHOT_DIR;
+  const source = process.env.CQZ_QA_RENDERER_DIR;
+  if (!dest || !source) return;
+  const base = resolve(source);
+  protocol.handle('jiarenqa', (request) => {
+    const url = new URL(request.url);
+    if (url.hostname !== 'local') return new Response('', { status: 404 });
+    const path = resolve(base, '.' + decodeURIComponent(url.pathname));
+    if (!path.startsWith(base + sep)) return new Response('', { status: 404 });
+    return net.fetch(pathToFileURL(path).href);
+  });
+  const get = <T>(channel: string, result: (f: { role: 'host' | 'guest'; theme: 'classic' | 'sketch' }) => T) =>
+    ipcMain.handle(channel, (e) => {
+      const f = reviews.get(e.sender.id);
+      return f ? result(f) : null;
+    });
+  get(SETTINGS_CH.get, (f) => ({ ...DEFAULT_SETTINGS, cqzTheme: f.theme, language: 'zh-CN', displayName: '示例用户' }));
+  get(SETTINGS_CH.status, (f) => ({ enabled: true, helper: 'stopped', appLocalInput: true, jiarenRole: f.role }));
+  get(SETTINGS_CH.roomGet, () => ({
+    phase: 'idle', members: [], code: null, lan: 'off', internet: 'off', lonely: false, clockSkew: false,
+    displays: [{ number: 1, width: 1440, height: 900, primary: true }],
+  }));
+  get(SETTINGS_CH.cqz, () => ({ role: null, pairs: [], error: false }));
+  get(SETTINGS_CH.cqzDeskState, (f) => f.role === 'host' ? hv() : av());
+  get(SETTINGS_CH.cqzDeskCommand, () => ({ ok: true }));
+  get(SETTINGS_CH.about, () => ({ version: '0.7.0', problems: [], limitations: [] }));
+  get(SETTINGS_CH.appList, () => []);
+  get(SETTINGS_CH.updateGet, () => null);
+  const captures = [
+    ['host', 'classic', 'Jiaren-Full-Host-classic.png'],
+    ['host', 'sketch', 'Jiaren-Full-Host-sketch.png'],
+    ['guest', 'sketch', 'Jiaren-Full-Guest-sketch.png'],
+  ] as const;
+  let classicRects: number[][] | undefined;
+  for (const [role, theme, file] of captures) {
+    const win = new BrowserWindow({ show: false, width: 980, height: 680, backgroundColor: '#f5f5f7',
+      webPreferences: { offscreen: true, preload: join(__dirname, 'settingsPreload.cjs'), sandbox: true, contextIsolation: true, backgroundThrottling: false } });
+    const id = win.webContents.id;
+    reviews.set(id, { role, theme });
+    try {
+      await win.loadURL('jiarenqa://local/settings/index.html#room');
+      await wait(() => renderer<boolean>(win, 'find full Settings and legacy-style room card',
+        "!!document.querySelector('.app:not(.entering) .jiarenFrontCard') && !!document.querySelector('.app nav.side')"),
+      'complete Settings renderer did not render');
+      const received = await renderer<boolean>(win, 'check collapsed management',
+        "document.querySelector('.cqzDesk')?.parentElement?.hidden === true");
+      assert.ok(received, 'advanced desk was visible without an explicit click');
+      await renderer(win, 'show the room portion of the full Settings page', `(() => {
+        document.querySelector('#room').scrollIntoView({ block: 'start', behavior: 'instant' });
+        return true;
+      })()`);
+      const rects = await renderer<number[][]>(win, 'compare full window layout',
+        `[...document.querySelectorAll('.app nav.side, .app main.content, .jiarenFrontCard')].map((el) => {
+          const r = el.getBoundingClientRect();
+          return [r.x, r.y, r.width, r.height].map((n) => Math.round(n * 10) / 10);
+        })`);
+      if (role === 'host' && theme === 'classic') classicRects = rects;
+      if (role === 'host' && theme === 'sketch') assert.deepEqual(rects, classicRects, 'full settings layout changed between themes');
+      const image = await win.webContents.capturePage();
+      assert.ok(!image.isEmpty(), 'complete settings review capture was empty');
+      writeFileSync(join(dest, file), image.toPNG());
+    } finally { reviews.delete(id); win.destroy(); }
+  }
+  console.log('PASS full Settings: production sidebar and 0.6-style room card visible, management collapsed, Host geometry unchanged by theme.');
+}
+
 async function check() {
   await app.whenReady(); app.dock?.hide();
   // CI may have only loopback. A workstation test prefers its actual private interface.
@@ -276,6 +347,7 @@ async function check() {
     "(document.querySelector('.cqzComposer textarea')?.value ?? null) === ''"), 'group-send draft did not clear');
   await checkPaintOnly(H!, A!);
   await checkKeyboardChat(front.id, back.id);
+  await captureFullSettings();
   const beforeLate = desk.audience(front.id)!;
   assert.ok(late.join(code));
   await wait(() => desk.snapshot().inbox.some((e) => e.kind === 'join' && e.request.phase === 'pending'
