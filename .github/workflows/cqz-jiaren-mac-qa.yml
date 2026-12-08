@@ -31,7 +31,7 @@ jobs:
         run: npm test -- tests/main/settingsWindow.test.ts
       - name: Source build
         run: npm run build
-      - name: macOS full Settings capture and one-to-many regression
+      - name: macOS one-to-many and full Settings capture with stable scroll
         env:
           CQZ_QA_SCREENSHOT_DIR: ${{ runner.temp }}/jiaren-review
         run: node tools/cqz-electron-qa/run.mjs

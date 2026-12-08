@@ -224,10 +224,11 @@ async function captureFullSettings() {
     displays: [{ number: 1, width: 1440, height: 900, primary: true }],
   }));
   get(SETTINGS_CH.cqz, () => ({ role: null, pairs: [], error: false }));
-  get(SETTINGS_CH.cqzDeskState, (f) => f.role === 'host' ? hv() : av());
+  get(SETTINGS_CH.cqzDeskState, (f) => f.role === 'host' ? hv() : { role: 'guest', guest: c.snapshot() });
   get(SETTINGS_CH.cqzDeskCommand, () => ({ ok: true }));
   get(SETTINGS_CH.about, () => ({ version: '0.7.0', problems: [], limitations: [] }));
   get(SETTINGS_CH.appList, () => []);
+  get(SETTINGS_CH.capture, () => undefined);
   get(SETTINGS_CH.updateGet, () => null);
   const captures = [
     ['host', 'classic', 'Jiaren-Full-Host-classic.png'],
@@ -249,13 +250,17 @@ async function captureFullSettings() {
         "document.querySelector('.cqzDesk')?.parentElement?.hidden === true");
       assert.ok(received, 'advanced desk was visible without an explicit click');
       await renderer(win, 'show the room portion of the full Settings page', `(() => {
-        document.querySelector('#room').scrollIntoView({ block: 'start', behavior: 'instant' });
+        const pane = document.querySelector('main.content');
+        const title = document.querySelector('#room');
+        pane.style.scrollBehavior = 'auto';
+        pane.scrollTo({ top: pane.scrollTop + title.getBoundingClientRect().top - pane.getBoundingClientRect().top, behavior: 'instant' });
         return true;
       })()`);
       const rects = await renderer<number[][]>(win, 'compare full window layout',
         `[...document.querySelectorAll('.app nav.side, .app main.content, .jiarenFrontCard')].map((el) => {
           const r = el.getBoundingClientRect();
-          return [r.x, r.y, r.width, r.height].map((n) => Math.round(n * 10) / 10);
+          const scroll = el.classList.contains('jiarenFrontCard') ? document.querySelector('main.content').scrollTop : 0;
+          return [r.x, r.y + scroll, r.width, r.height].map((n) => Math.round(n * 10) / 10);
         })`);
       if (role === 'host' && theme === 'classic') classicRects = rects;
       if (role === 'host' && theme === 'sketch') assert.deepEqual(rects, classicRects, 'full settings layout changed between themes');
@@ -347,7 +352,6 @@ async function check() {
     "(document.querySelector('.cqzComposer textarea')?.value ?? null) === ''"), 'group-send draft did not clear');
   await checkPaintOnly(H!, A!);
   await checkKeyboardChat(front.id, back.id);
-  await captureFullSettings();
   const beforeLate = desk.audience(front.id)!;
   assert.ok(late.join(code));
   await wait(() => desk.snapshot().inbox.some((e) => e.kind === 'join' && e.request.phase === 'pending'
@@ -367,6 +371,8 @@ async function check() {
   assert.ok(host.dispatch(fresh, recipients.map((m) => m.id), '明确选中 A 和 D'));
   await wait(() => [a, late].every((g) => g.snapshot().history.some((m) => m.text === '明确选中 A 和 D')), 'explicit subset group');
   assert.ok([b, c].every((g) => !g.snapshot().history.some((m) => m.text === '明确选中 A 和 D')));
+  let windowReviewError: unknown;
+  try { await captureFullSettings(); } catch (error) { windowReviewError = error; }
   const wrong=await createIdentity();
   const invite=parseInvite(warehouse, true)!;
   await new Promise<void>((resolve,reject)=>{
@@ -399,6 +405,7 @@ async function check() {
   await wait(()=>c.snapshot().history.some(m=>m.text==='已经重连'&&m.state==='delivered'),'message after reconnect');
   console.log('PASS scope: late join excluded from old group, selected two out of three, injected discovery recovers a changed endpoint. Bonjour multicast is not tested.');
   console.log('PASS Mac arm64 offscreen Electron: role entry, two room codes, local TCP/TLS 1+4, approval/reply and draft preservation, explicit group isolation, independent close, wrong CA rejected and resumed only the original room.');
+  if (windowReviewError) throw windowReviewError;
 }
 const watchdog=setTimeout(()=>void finish(2),42000);
 void check().then(()=>finish(0),(e)=>{console.error(e);return finish(1)});
