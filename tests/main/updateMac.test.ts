@@ -453,6 +453,35 @@ describe('MacBackend.download', () => {
 });
 
 describe('MacBackend.install', () => {
+  it.each([
+    ['host', 'Jiaren-Host-0.5.1-arm64.dmg'],
+    ['guest', 'Jiaren-Guest-0.5.1-arm64.dmg'],
+  ] as const)('opens the verified %s image without using the legacy filename', async (role, name) => {
+    const repository = 'fus-cherry/lolPing';
+    const url = `https://github.com/${repository}/releases/download/v0.5.1/${name}`;
+    const { backend, deps, info } = await found({
+      jiarenFeed: { repository, role },
+      fetch: (async (input: RequestInfo | URL) => {
+        if (String(input) === LATEST_URL) {
+          return json({
+            tag_name: 'v0.5.1',
+            html_url: NOTES_URL,
+            assets: [{ name, browser_download_url: url, size: PAYLOAD.length, digest: `sha256:${PAYLOAD_SHA}` }],
+          });
+        }
+        return String(input) === url ? dmgResponse() : new Response('not found', { status: 404 });
+      }) as typeof fetch,
+    });
+    fs.writeFileSync(path.join(dir, DMG_NAME), 'unrelated legacy image');
+    await backend.download(info, () => undefined, noAbort());
+    const verified = path.join(dir, name);
+    expect(fs.readFileSync(verified)).toEqual(PAYLOAD);
+    await backend.install(info);
+    expect(deps.openPath).toHaveBeenCalledExactlyOnceWith(verified);
+    expect(deps.quit).toHaveBeenCalledOnce();
+  });
+
+
   it('comes to the front, explains, opens the image and quits, in that order', async () => {
     const order: string[] = [];
     const { backend, deps } = await found({

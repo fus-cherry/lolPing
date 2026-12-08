@@ -1,0 +1,143 @@
+name: Jiaren macOS notarized review builds
+on:
+  workflow_dispatch:
+    inputs:
+      verified_revision:
+        description: 'Exact main commit to package'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jiaren-mac-notarized-preview
+  cancel-in-progress: false
+
+jobs:
+  mac:
+    if: github.repository == 'fus-cherry/lolPing' && github.ref == 'refs/heads/main' && inputs.verified_revision == github.sha
+    runs-on: macos-15
+    environment: macos-signing
+    timeout-minutes: 18
+    steps:
+      - name: Check notarization configuration
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for key in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [[ -z "${!key}" ]]; then echo "::error::Missing signing configuration: $key"; exit 1; fi
+          done
+          [[ "$APPLE_TEAM_ID" == 5F6294RLX4 ]] || { echo "::error::Unexpected Apple Developer team"; exit 1; }
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Test and build
+        run: |
+          npm ci
+          npm run typecheck
+          npm run test:helper
+          npm test
+          npm run build
+          node tools/cqz-electron-qa/run.mjs
+
+      - name: Build and verify both Developer ID packages
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          for role in host guest; do CQZ_PACKAGE_V2=1 node tools/cqz-mac-package.mjs "$role"; done
+          mkdir -p release/cqz-downloads
+          ver=$(node -p "require('./package.json').version")
+          signer='anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "5F6294RLX4"'
+          for label in Host Guest; do
+            name="Jiaren-$label-$ver-arm64.dmg"
+            path="release/$name"
+            codesign --verify --strict -R="$signer" "$path"
+            role=$(printf '%s' "$label" | tr '[:upper:]' '[:lower:]')
+            mount=$(mktemp -d "$RUNNER_TEMP/cqz-$role.XXXXXX")
+            hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$path"
+            trap 'hdiutil detach "$mount" || true; rmdir "$mount" || true' EXIT
+            product=$(node -p "require('./config/jiaren.json').roles['$role'].productName")
+            bundle=$(node -p "require('./config/jiaren.json').roles['$role'].bundleId")
+            app="$mount/$product.app"
+            codesign --verify --deep --strict -R="$signer" "$app"
+            test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" = "$bundle"
+            /usr/libexec/PlistBuddy -c 'Print NSLocalNetworkUsageDescription' "$app/Contents/Info.plist"
+            for helper in hook-helper context-helper; do
+              codesign --verify --strict -R="$signer" "$app/Contents/Resources/$helper"
+              test "$(lipo -archs "$app/Contents/Resources/$helper")" = arm64
+            done
+            node - "$app/Contents/Resources/app.asar" "$role" "$ver" "$product" <<'NODE'
+          const [archive, role, version, product] = process.argv.slice(2);
+          const manifest = JSON.parse(require('@electron/asar').extractFile(archive, 'package.json').toString());
+          const assert = require('node:assert/strict');
+          assert.equal(manifest.cqzBuildRole, role);
+          assert.equal(manifest.cqzBuildProtocol, 2);
+          assert.equal(manifest.version, version);
+          assert.equal(manifest.productName, product);
+          NODE
+            hdiutil detach "$mount"
+            rmdir "$mount"
+            trap - EXIT
+            mv "$path" "release/cqz-downloads/$name"
+          done
+
+      - name: Notarize both packages and staple tickets
+        timeout-minutes: 10
+        shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          notarize() {
+            local dmg="$1" result id status
+            result=$(xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_SPECIFIC_PASSWORD" --wait --timeout 8m --output-format json)
+            id=$(jq -er .id <<< "$result")
+            status=$(jq -er .status <<< "$result")
+            echo "$(basename "$dmg"): $status ($id)"
+            if [[ "$status" != Accepted ]]; then
+              xcrun notarytool log "$id" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+                --password "$APPLE_APP_SPECIFIC_PASSWORD"
+              return 1
+            fi
+            xcrun stapler staple "$dmg"
+            xcrun stapler validate "$dmg"
+            codesign --verify --strict "$dmg"
+            hdiutil verify "$dmg"
+            spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+          }
+          notarize release/cqz-downloads/Jiaren-Host-0.7.0-arm64.dmg & a=$!
+          notarize release/cqz-downloads/Jiaren-Guest-0.7.0-arm64.dmg & b=$!
+          rc=0
+          wait "$a" || rc=1
+          wait "$b" || rc=1
+          test "$rc" -eq 0
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Jiaren-Host-0.7.0-arm64-notarized
+          path: release/cqz-downloads/Jiaren-Host-0.7.0-arm64.dmg
+          if-no-files-found: error
+          archive: false
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Jiaren-Guest-0.7.0-arm64-notarized
+          path: release/cqz-downloads/Jiaren-Guest-0.7.0-arm64.dmg
+          if-no-files-found: error
+          archive: false
+          retention-days: 14

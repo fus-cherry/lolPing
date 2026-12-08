@@ -1,4 +1,4 @@
-name: Jiaren macOS simulation only
+name: Jiaren macOS merge acceptance
 on:
   push:
     branches: [cqz/jiaren-sketch]
@@ -31,9 +31,7 @@ jobs:
         run: npm test -- tests/main/settingsWindow.test.ts
       - name: Source build
         run: npm run build
-      - name: macOS one-to-many and full Settings capture with stable scroll
-        env:
-          CQZ_QA_SCREENSHOT_DIR: ${{ runner.temp }}/jiaren-review
+      - name: macOS offscreen one-to-many and input simulation
         run: node tools/cqz-electron-qa/run.mjs
       - name: macOS quick-room data-path benchmark
         if: ${{ !cancelled() }}
@@ -41,12 +39,3 @@ jobs:
       - name: Full macOS test suite
         if: ${{ !cancelled() }}
         run: npm test
-
-      - name: Upload full Settings review screenshots
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: Jiaren-full-window-review
-          path: ${{ runner.temp }}/jiaren-review/Jiaren-Full-*.png
-          if-no-files-found: ignore
-          retention-days: 7

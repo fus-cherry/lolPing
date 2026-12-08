@@ -70,6 +70,11 @@ export class MacBackend implements UpdateBackend {
     return { 'User-Agent': `${this.deps.jiarenFeed ? 'Jiaren' : 'lolPing'}/${this.deps.currentVersion}` };
   }
 
+  private artifactName(version: string): string {
+    const feed = this.deps.jiarenFeed;
+    return feed ? jiarenArtifactName(feed.role, version) : dmgName(version);
+  }
+
   async check(): Promise<UpdateInfo | null> {
     const release = await this.fetchRelease();
     // Anything unexpected (a captive portal's page, a rate-limit message, a changed API) is a failed check, never an update.
@@ -85,7 +90,7 @@ export class MacBackend implements UpdateBackend {
 
     const trustedNotes = feed ? jiarenReleaseUrl(htmlUrl, feed.repository, version) : notesUrl;
     if (!trustedNotes) throw new Error('Unexpected release location');
-    const wanted = feed ? jiarenArtifactName(feed.role, version) : dmgName(version);
+    const wanted = this.artifactName(version);
     const found = assets.find((a): a is Record<string, unknown> => isObj(a) && a.name === wanted);
     if (!found) return this.noUpdate(); // the disk image isn't uploaded (yet): nothing to offer a Mac
     const url = feed ? jiarenReleaseUrl(found.browser_download_url, feed.repository, version, wanted)
@@ -178,7 +183,7 @@ export class MacBackend implements UpdateBackend {
     // could stay hidden behind it, with the user left to replace the app that is still running.
     this.deps.focus();
     await this.deps.showDialog(this.deps.dialogText());
-    const failure = await this.deps.openPath(join(this.deps.downloadsDir, dmgName(info.version)));
+    const failure = await this.deps.openPath(join(this.deps.downloadsDir, this.artifactName(info.version)));
     if (failure) throw new Error(failure);
     this.deps.quit();
   }
