@@ -96,11 +96,11 @@
 [data-platform="mac"] .expPane { padding: 10px 14px 12px 28px; }
 
 [data-platform="mac"][data-jiaren-theme="sketch"] {
-  --mac-content: light-dark(#f4f1e8, #191f1b);
-  --mac-row: light-dark(#fffdf8, #202923);
-  --mac-sep: light-dark(#d8ddd0, #48574b);
-  --mac-sub: light-dark(#546458, #b9cbba);
-  --mac-track: light-dark(#dce4d6, #405244);
-  --mac-sel: light-dark(#eaf0e5, #34483a);
+  --mac-content: light-dark(#f2f5f9, #181e27);
+  --mac-row: light-dark(#ffffff, #1d232d);
+  --mac-sep: light-dark(#d8e0ec, #425066);
+  --mac-sub: light-dark(#526179, #a8b6cd);
+  --mac-track: light-dark(#dce4f2, #3b4860);
+  --mac-sel: light-dark(#e9eff9, #2b3c58);
   color-scheme: light dark;
 }

@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain } from 'electron';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { MOD } from '../../src/shared/keys';
 import { TEXT_CH } from '../../src/shared/ipc';
@@ -164,6 +164,38 @@ async function checkKeyboardChat(front: string, back: string) {
   console.log('PASS offscreen Electron keyboard: visible room, customized slot change with draft, no IME send, Tab/arrows/Space and one exact recipient.');
 }
 
+async function checkPaintOnly(hostWindow: BrowserWindow, guestWindow: BrowserWindow) {
+  const boxes = (w: BrowserWindow) => renderer<number[][]>(w, 'read workspace layout after palette change',
+    `[...document.querySelectorAll('.cqzHead, .cqzColumns > *, .cqzComposer')].map((el) => {
+      const b = el.getBoundingClientRect();
+      return [b.x, b.y, b.width, b.height].map((n) => Math.round(n * 10) / 10);
+    })`);
+  const setTheme = (w: BrowserWindow) => renderer(w, 'select Jiaren palette', `dispatchEvent(
+    new CustomEvent('cqz-qa-theme', { detail: 'sketch' }))`);
+  const dest = process.env.CQZ_QA_SCREENSHOT_DIR;
+  if (dest) mkdirSync(dest, { recursive: true });
+  const hostClassic = await boxes(hostWindow);
+  const guestClassic = await boxes(guestWindow);
+  async function save(w: BrowserWindow, filename: string) {
+    if (!dest) return;
+    const image = await w.webContents.capturePage();
+    assert.ok(!image.isEmpty(), 'review capture was empty');
+    writeFileSync(join(dest, filename), image.toPNG());
+  }
+  await save(hostWindow, 'Jiaren-Host-classic.png');
+  for (const w of [hostWindow, guestWindow]) {
+    await setTheme(w);
+    await wait(() => renderer<boolean>(w, 'wait for sketch colors', "!!document.querySelector('[data-jiaren-theme=sketch] .cqzDesk')"),
+      'sketch colors not applied');
+  }
+  assert.ok(hostClassic.length >= 3 && guestClassic.length >= 2, 'real layout controls not rendered');
+  assert.deepEqual(await boxes(hostWindow), hostClassic, 'host layout changed with paint-only theme');
+  assert.deepEqual(await boxes(guestWindow), guestClassic, 'guest layout changed with paint-only theme');
+  await save(hostWindow, 'Jiaren-Host-sketch.png');
+  await save(guestWindow, 'Jiaren-Guest-sketch.png');
+  console.log('PASS theme: actual Host and Guest workspace geometry unchanged by the new palette.');
+}
+
 async function check() {
   await app.whenReady(); app.dock?.hide();
   // CI may have only loopback. A workstation test prefers its actual private interface.
@@ -186,7 +218,11 @@ async function check() {
     await click(H,'＋ 新建房间');
     await type(H,'input[aria-label=房间名称]',name);
     await click(H,'保存');
-    await wait(()=>desk.snapshot().rooms.some(r=>r.name===name),'new room '+name);
+    // The main desk mutates before React applies the create reply. A second click while
+    // the first name form is being closed can race the first success callback.
+    await wait(() => desk.snapshot().rooms.some((r) => r.name === name), 'new room ' + name);
+    await wait(() => renderer<boolean>(H!, 'wait for completed create form',
+      "document.querySelector('input[aria-label=房间名称]') === null"), 'previous create form did not finish');
   }
   const [front,back]=desk.snapshot().rooms;
   const code=host.invite(front.id)!, warehouse=host.invite(back.id)!;
@@ -236,6 +272,9 @@ async function check() {
   await click(H,'选择收件人'); await click(H,'全选当前名单'); await click(H,'发送');
   await wait(()=>[a,b].every(g=>g.snapshot().history.some(x=>x.text==='前台未发送的内容')),'group receipt on A and B');
   assert.ok(!c.snapshot().history.some(x=>x.text==='前台未发送的内容'));
+  await wait(() => renderer<boolean>(H!, 'wait for completed dispatch form',
+    "(document.querySelector('.cqzComposer textarea')?.value ?? null) === ''"), 'group-send draft did not clear');
+  await checkPaintOnly(H!, A!);
   await checkKeyboardChat(front.id, back.id);
   const beforeLate = desk.audience(front.id)!;
   assert.ok(late.join(code));

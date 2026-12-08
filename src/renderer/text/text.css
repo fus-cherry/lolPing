@@ -23,11 +23,11 @@ small.warn { color: var(--red); }
 
 :root[data-theme="sketch"] {
   color-scheme: light dark;
-  --paper: light-dark(#fffaf0, #202923);
-  --ink: light-dark(#26352b, #edf2e7);
-  --quiet: light-dark(#47584a, #b9cbba);
-  --line: light-dark(#cbd4c4, #637861);
-  --action: light-dark(#3c654f, #a1bea6);
+  --paper: light-dark(#ffffff, #1d232d);
+  --ink: light-dark(#1b2230, #eaf0fa);
+  --quiet: light-dark(#526179, #a8b6cd);
+  --line: light-dark(#d8e0ec, #425066);
+  --action: light-dark(#335ca6, #9bbbee);
   --warn: light-dark(#992d27, #ffb4a8);
   --sans: -apple-system, BlinkMacSystemFont, sans-serif;
 }

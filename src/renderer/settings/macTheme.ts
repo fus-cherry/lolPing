@@ -20,21 +20,21 @@ export const macLightTheme: Theme = { ...createLightTheme(macBlue), ...macOverri
 // macOS dark mode uses a lighter blue (#0A84FF) for controls.
 export const macDarkTheme: Theme = { ...createDarkTheme(macBlue), ...macOverrides, colorBrandBackground: '#0a84ff' };
 
-// A muted ink palette, distinct from the classic system-blue look.
-const inkGreen: BrandVariants = {
-  10: '#101b17', 20: '#172822', 30: '#203a30', 40: '#2b4a3b', 50: '#355945', 60: '#3c654f', 70: '#477157',
-  80: '#4c785d', 90: '#5a896a', 100: '#719b7d', 110: '#89ac91', 120: '#a1bea6', 130: '#b9d0ba', 140: '#d1e2d0',
-  150: '#e5eee3', 160: '#f2f7ef',
+// A neutral surface and restrained blue. The original layout and system type stay the same.
+const jiarenBlue: BrandVariants = {
+  10: '#0f172a', 20: '#172345', 30: '#1c2e56', 40: '#213b72', 50: '#284682', 60: '#2d5198', 70: '#335ca6',
+  80: '#3763b0', 90: '#4b76c4', 100: '#6288d0', 110: '#7b9cda', 120: '#96afe2', 130: '#aebfec', 140: '#c5d4f3',
+  150: '#dae4f8', 160: '#eff3fc',
 };
 export const jiarenLightTheme: Theme = {
-  ...createLightTheme(inkGreen), ...macOverrides,
-  colorNeutralBackground1: '#fffdf8', colorNeutralBackground2: '#f6f3eb',
-  colorNeutralForeground1: '#23332a', colorNeutralStroke2: '#d8ddd0',
-  colorBrandBackground: '#3c654f', colorBrandStroke1: '#3c654f',
+  ...createLightTheme(jiarenBlue), ...macOverrides,
+  colorNeutralBackground1: '#ffffff', colorNeutralBackground2: '#f4f6fa',
+  colorNeutralForeground1: '#1b2230', colorNeutralStroke2: '#d8e0ec',
+  colorBrandBackground: '#335ca6', colorBrandStroke1: '#335ca6',
 };
 export const jiarenDarkTheme: Theme = {
-  ...createDarkTheme(inkGreen), ...macOverrides,
-  colorNeutralBackground1: '#202923', colorNeutralBackground2: '#28332b',
-  colorNeutralForeground1: '#edf2e7', colorNeutralStroke2: '#48574b',
-  colorBrandBackground: '#477157', colorBrandStroke1: '#a1bea6',
+  ...createDarkTheme(jiarenBlue), ...macOverrides,
+  colorNeutralBackground1: '#1d232d', colorNeutralBackground2: '#262e3b',
+  colorNeutralForeground1: '#eaf0fa', colorNeutralStroke2: '#425066',
+  colorBrandBackground: '#3763b0', colorBrandStroke1: '#9bbbee',
 };

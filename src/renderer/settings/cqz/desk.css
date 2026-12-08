@@ -34,23 +34,15 @@
 .cqzInvite textarea { display: block; width: 100%; box-sizing: border-box; overflow-wrap: anywhere; }
 .cqzInvite img { width: min(240px,100%); height: auto; }
 
-/* Sketchbook is a paint-only theme: room IDs, focus order and composer state are shared with Classic. */
-[data-jiaren-theme="sketch"] .cqzDesk {
-  background: var(--colorNeutralBackground1);
-  padding: clamp(10px, 2vw, 20px);
-  border-radius: 15px;
-}
-[data-jiaren-theme="sketch"] .cqzHead { padding-bottom: 12px; border-bottom: 1px solid var(--colorNeutralStroke2); }
-[data-jiaren-theme="sketch"] .cqzHead strong { font-size: 21px; letter-spacing: .04em; }
+/* Preserve Classic layout metrics: only colors, borders and focus are painted differently. */
+[data-jiaren-theme="sketch"] .cqzDesk { background: var(--colorNeutralBackground1); }
 [data-jiaren-theme="sketch"] .cqzCurrent {
-  padding: 9px 10px; margin-block: 9px; border-inline-start: 3px solid var(--colorBrandStroke1);
   background: var(--colorNeutralBackground2);
+  box-shadow: inset 3px 0 var(--colorBrandStroke1);
 }
-[data-jiaren-theme="sketch"] .cqzTabs { gap: 8px; }
-[data-jiaren-theme="sketch"] .cqzColumns { gap: 12px; }
-[data-jiaren-theme="sketch"] .cqzEvents li { padding: 7px 9px; }
-[data-jiaren-theme="sketch"] .cqzDesk button { min-height: 27px; }
-@media (max-width: 580px) {
-  [data-jiaren-theme="sketch"] .cqzColumns { grid-template-columns: minmax(0, 1fr); }
-  [data-jiaren-theme="sketch"] .cqzColumns :is(nav, aside) { grid-column: 1; border-right: 0; padding-right: 0; }
+[data-jiaren-theme="sketch"] .cqzEvents li { background: var(--colorNeutralBackground1); }
+[data-jiaren-theme="sketch"] .cqzInvite { border-color: var(--colorNeutralStroke2); }
+[data-jiaren-theme="sketch"] .cqzDesk input[type="checkbox"] { accent-color: var(--colorBrandBackground); }
+[data-jiaren-theme="sketch"] .cqzDesk button:not(:disabled):hover {
+  border-color: var(--colorBrandStroke1);
 }

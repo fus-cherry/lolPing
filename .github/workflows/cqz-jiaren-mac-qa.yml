@@ -32,6 +32,8 @@ jobs:
       - name: Source build
         run: npm run build
       - name: macOS offscreen expanded room, theme and keyboard regression
+        env:
+          CQZ_QA_SCREENSHOT_DIR: ${{ runner.temp }}/jiaren-review
         run: node tools/cqz-electron-qa/run.mjs
       - name: macOS quick-room data-path benchmark
         if: ${{ !cancelled() }}
@@ -39,3 +41,12 @@ jobs:
       - name: Full macOS test suite
         if: ${{ !cancelled() }}
         run: npm test
+
+      - name: Upload synthetic workspace review screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Jiaren-workspace-review
+          path: ${{ runner.temp }}/jiaren-review/*.png
+          if-no-files-found: ignore
+          retention-days: 7
